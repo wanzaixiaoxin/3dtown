@@ -1157,6 +1157,9 @@ export function buildBoat(parent, x, z, rotY = 0, s = 1) {
   oar.position.set(0.78 * s, 0.32 * s, 0.65 * s);
   oar.rotation.set(0.45, 0, 0.75); g.add(oar);
 
+  // 静态合批只跳过带 noBatch 标记的 mesh；船体整体浮动，必须全部排除，
+  // 否则船体几何会被合批移走，updateBoats 只更新一个空 group。
+  g.traverse(o => { if (o.isMesh) o.userData.noBatch = true; });
   parent.add(g);
   boats.push({ group: g, baseY: g.position.y, phase: Math.random() * Math.PI * 2 });
   return g;

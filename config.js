@@ -7,7 +7,7 @@
 
 const REQUIRED_SECTIONS = [
   'meta', 'town', 'buildings', 'scenery', 'environment',
-  'npcs', 'commerce', 'player', 'assets', 'characters',
+  'npcs', 'commerce', 'pedestrianStreet', 'viewpoints', 'lighting', 'player', 'assets', 'characters',
 ];
 
 const ANGLE_TOKENS = {

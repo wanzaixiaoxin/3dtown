@@ -212,11 +212,73 @@ function initOrbit() {
 // ===========================================================================
 //  UI
 // ===========================================================================
+function applyWeather(mode) {
+  settings.weather = mode;
+  setWeatherMode(mode);
+  setRain(mode === 'rain');
+  document.querySelectorAll('[data-weather]').forEach(b => b.classList.toggle('active', b.dataset.weather === mode));
+  const wval = document.getElementById('weatherVal');
+  if (wval) wval.textContent = mode === 'rain' ? '雨' : '晴';
+  renderer.toneMappingExposure = getExposure() * (mode === 'rain' ? 0.88 : 1);
+  saveSettings();
+}
+
+/** 固定验收机位：一次点击锁定机位/时刻/天气/画质，截图可复现。 */
+let activeViewpoint = null;
+function applyViewpoint(name) {
+  const VP = CONFIG.viewpoints || {};
+  const p = VP.presets?.[name];
+  if (!p || !Array.isArray(p.position) || !Array.isArray(p.target)) {
+    console.warn('[viewpoint] 未找到机位:', name);
+    return false;
+  }
+  if (VP.enabled === false) return false;
+  if (isBuilderEnabled()) exitBuilder();
+
+  activeViewpoint = name;
+  view = 'top';
+  document.getElementById('btnTop').classList.add('active');
+  document.getElementById('btnFp').classList.remove('active');
+  document.getElementById('btnAir')?.classList.remove('active');
+  document.body.classList.remove('fp');
+  if (document.pointerLockElement) document.exitPointerLock();
+  for (const k of Object.keys(keys)) keys[k] = false;
+
+  orbit.enabled = true;
+  orbit.reset();                       // 清掉残留阻尼/平移，保证机位完全复现
+  camera.position.set(...p.position);
+  orbit.target.set(...p.target);
+  camera.lookAt(...p.target);
+  orbit.update();
+
+  currentTime = p.time || 'noon';
+  applyTime(currentTime);
+  renderer.shadowMap.needsUpdate = true;
+  document.querySelectorAll('[data-time]').forEach(b => b.classList.toggle('active', b.dataset.time === currentTime));
+
+  applyWeather(p.weather || 'clear');
+
+  if (p.quality && post) {
+    settings.quality = p.quality;
+    post.setQuality(p.quality);
+    document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('active', b.dataset.quality === p.quality));
+    const qval = document.getElementById('qualityVal');
+    if (qval) qval.textContent = { high: '高', medium: '中', low: '低' }[p.quality] || p.quality;
+    onResize();
+  }
+  document.querySelectorAll('[data-viewpoint]').forEach(b => b.classList.toggle('active', b.dataset.viewpoint === name));
+  updateHUD();
+  return true;
+}
+
 function bindUI() {
   // view
   document.getElementById('btnTop').addEventListener('click', () => setView('top'));
   document.getElementById('btnFp').addEventListener('click', () => setView('fp'));
   document.getElementById('btnAir').addEventListener('click', () => setView('air'));
+  document.querySelectorAll('[data-viewpoint]').forEach(btn => {
+    btn.addEventListener('click', () => applyViewpoint(btn.dataset.viewpoint));
+  });
 
   // time of day
   document.querySelectorAll('[data-time]').forEach(btn => {
@@ -267,16 +329,6 @@ function bindUI() {
 
   // weather selector
   const wbtns = document.querySelectorAll('[data-weather]');
-  const wval = document.getElementById('weatherVal');
-  function applyWeather(mode) {
-    settings.weather = mode;
-    setWeatherMode(mode);
-    setRain(mode === 'rain');
-    wbtns.forEach(b => b.classList.toggle('active', b.dataset.weather === mode));
-    if (wval) wval.textContent = mode === 'rain' ? '雨' : '晴';
-    renderer.toneMappingExposure = getExposure() * (mode === 'rain' ? 0.88 : 1);
-    saveSettings();
-  }
   wbtns.forEach(b => b.addEventListener('click', () => applyWeather(b.dataset.weather)));
   applyWeather(settings.weather);
 
@@ -423,6 +475,8 @@ function toggleView() {
 
 function setView(v) {
   view = v;
+  activeViewpoint = null;
+  document.querySelectorAll('[data-viewpoint]').forEach(b => b.classList.remove('active'));
   document.getElementById('btnTop').classList.toggle('active', v === 'top');
   document.getElementById('btnFp').classList.toggle('active', v === 'fp');
   const btnAir = document.getElementById('btnAir');
@@ -720,7 +774,8 @@ const mmCtx = minimap.getContext('2d');
 let mmFrame = 0;
 
 function updateHUD() {
-  document.getElementById('statMode').textContent = view === 'top' ? '俯视' : view === 'air' ? '航拍' : '第一人称';
+  const vpLabel = activeViewpoint ? (CONFIG.viewpoints?.presets?.[activeViewpoint]?.label || activeViewpoint) : null;
+  document.getElementById('statMode').textContent = vpLabel ? `机位·${vpLabel}` : view === 'top' ? '俯视' : view === 'air' ? '航拍' : '第一人称';
   document.getElementById('statTime').textContent = getTimeLabel();
   let state = '驻足';
   if (view === 'air') state = air.auto ? '自动巡航' : '手动飞行';
@@ -873,7 +928,7 @@ window.__disposeTown = function () {
 };
 
 // debug hook for automated verification
-window.__THREE = THREE; Object.defineProperty(window,'__renderer',{get:()=>renderer}); Object.defineProperty(window,'__post',{get:()=>post}); window.__wind = windUniforms; window.__traffic = trafficStats; window.__gait = applyGait; window.__setPost = (v)=>{ post = v; }; window.__town = { player, ladders, colliders, npcs, setView, applyTime, toggleBuilder, isBuilderEnabled, builderDebug, get view(){ return view; }, get camera(){ return camera; }, get scene(){ return scene; }, get world(){ return world; } };
+window.__THREE = THREE; Object.defineProperty(window,'__renderer',{get:()=>renderer}); Object.defineProperty(window,'__post',{get:()=>post}); window.__wind = windUniforms; window.__traffic = trafficStats; window.__gait = applyGait; window.__setPost = (v)=>{ post = v; }; window.__town = { player, ladders, colliders, npcs, setView, applyViewpoint, applyTime, toggleBuilder, isBuilderEnabled, builderDebug, get view(){ return view; }, get viewpoint(){ return activeViewpoint; }, get camera(){ return camera; }, get scene(){ return scene; }, get world(){ return world; } };
 
 // ===========================================================================
 init().catch((e) => {

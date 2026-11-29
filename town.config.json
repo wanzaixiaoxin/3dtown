@@ -1061,14 +1061,30 @@
     "insideInset": 0.45,
     "zPositions": [
       -175,
-      -153,
-      -131,
-      -72,
-      -50,
-      50,
-      72,
-      131,
-      153,
+      -163,
+      -151,
+      -139,
+      -127,
+      -115,
+      -79,
+      -67,
+      -55,
+      -43,
+      -31,
+      -19,
+      -7,
+      7,
+      19,
+      31,
+      43,
+      55,
+      67,
+      79,
+      115,
+      127,
+      139,
+      151,
+      163,
       175
     ],
     "eastTypeShift": 3,
@@ -1084,6 +1100,63 @@
       "x": -16,
       "z": 16,
       "r": 11
+    }
+  },
+  "pedestrianStreet": {
+    "enabled": true,
+    "name": "古镇风情步行街",
+    "zStart": -96,
+    "zEnd": -12,
+    "arcadeX": 6.9,
+    "pavingHalfWidth": 6.6,
+    "columnSpacing": 4,
+    "lanternSpacing": 18,
+    "lanternHeight": 3.6,
+    "entranceArch": true
+  },
+  "viewpoints": {
+    "enabled": true,
+    "presets": {
+      "street": {
+        "label": "步行街",
+        "position": [0, 6.2, -88],
+        "target": [0, 1.6, -52],
+        "time": "night",
+        "weather": "clear",
+        "quality": "high"
+      },
+      "water": {
+        "label": "滨水夜景",
+        "position": [-16, 10, 38],
+        "target": [-16, 0.8, 14],
+        "time": "night",
+        "weather": "clear",
+        "quality": "high"
+      },
+      "skyline": {
+        "label": "航拍全景",
+        "position": [150, 115, 165],
+        "target": [10, 16, -20],
+        "time": "night",
+        "weather": "clear",
+        "quality": "high"
+      }
+    }
+  },
+  "lighting": {
+    "street": {
+      "poolSize": [17, 11],
+      "poolOpacity": 0.30,
+      "poolColor": "0xffd7a0",
+      "bulbEmissive": 3.2,
+      "pointIntensity": 4.0,
+      "jitter": 0.16
+    },
+    "headlight": {
+      "beamLength": 9,
+      "beamOpacity": 0.5,
+      "poolOpacity": 0.5,
+      "color": "0xfff0cf"
     }
   },
   "npcs": {

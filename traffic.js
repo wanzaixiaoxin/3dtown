@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { ALL_ROADS } from './districts.js';
+import { CONFIG } from './config.js';
+
+const LIGHT_CFG = CONFIG.lighting || {};
 
 const ROAD_HALF = 7;
 const CITY_LIMIT = 238;
@@ -10,22 +13,27 @@ const vehicles = [];
 const signalNodes = [];
 const dummy = new THREE.Object3D();
 let bodyMesh, cabinMesh, wheelMesh, detailMesh, redMesh, greenMesh;
-let headlightMesh, beamMesh, streetBulbMaterial, beamMaterial;
+let headlightMesh, beamMesh, headlightPoolMesh, streetBulbMaterial, beamMaterial, headlightPoolMaterial, glowPoolMaterial;
 const streetPointLights = [];
 let nightAmount = 0, targetNight = 0;
 let trafficTime = 0;
 const exits = { gate: 0, parking: 0, station: 0 };
 
 const TYPES = {
-  private: { size: [1.3, 0.48, 2.8], speed: 9.0, colors: [0xc94d45, 0x3e6f9e, 0xe3e5e2, 0x31383d, 0x5b8b65, 0x865b8e] },
-  taxi: { size: [1.35, 0.5, 2.9], speed: 8.8, colors: [0xe5b82f] },
-  fire: { size: [1.7, 0.95, 4.6], speed: 7.8, colors: [0xc93c32] },
-  ambulance: { size: [1.6, 0.9, 4.0], speed: 8.4, colors: [0xeeeeea] },
-  construction: { size: [1.75, 1.0, 4.5], speed: 6.8, colors: [0xd6a42f] },
-  truck: { size: [1.75, 1.2, 5.0], speed: 7.2, colors: [0x657b82, 0x8b775c, 0x59676c] },
-  school: { size: [1.7, 1.1, 5.2], speed: 7.0, colors: [0xe4b632] },
+  private: { size: [1.32, 0.52, 2.9], speed: 9.0, cabin: [1.16, 0.42, 1.55, 0.32], colors: [0x8f2f2a, 0x2e5580, 0xd8dad6, 0x22262a, 0x46603f, 0x6e6e72, 0x7a4a2e, 0x33384b] },
+  suv:     { size: [1.44, 0.72, 3.3], speed: 8.4, cabin: [1.3, 0.5, 2.0, 0.5],   colors: [0x35404a, 0x5b6a58, 0x8f2f2a, 0xc8cbd0, 0x3e3a33] },
+  van:     { size: [1.5, 0.95, 3.7], speed: 7.6, cabin: [1.34, 0.55, 2.5, 0.7],  colors: [0xd8dad6, 0x9aa3aa, 0x5b7888, 0x8a5560] },
+  taxi:    { size: [1.35, 0.5, 2.9], speed: 8.8, cabin: [1.16, 0.42, 1.55, 0.32], colors: [0xd8a52f] },
+  bus:     { size: [1.8, 1.35, 6.4], speed: 6.8, cabin: [1.7, 0.32, 5.6, 1.2],   colors: [0x3a7a5a] },
+  truck:   { size: [1.75, 1.2, 5.2], speed: 7.2, cabin: [1.6, 0.85, 1.6, 2.6],   colors: [0x657b82, 0x8b775c, 0x59676c] },
+  fire:    { size: [1.7, 0.95, 4.6], speed: 7.8, cabin: [1.55, 0.6, 1.7, 0.4],   colors: [0xc93c32] },
+  ambulance:{ size: [1.6, 0.9, 4.0], speed: 8.4, cabin: [1.45, 0.55, 2.9, 0.55], colors: [0xeeeeea] },
 };
 const TYPE_NAMES = Object.keys(TYPES);
+// 私家车占比高（真实车流），特种车低频
+const TYPE_WEIGHTS = { private: 30, suv: 18, van: 10, taxi: 10, bus: 6, truck: 12, fire: 4, ambulance: 4 };
+const TYPE_BAG = [];
+for (const [t, w] of Object.entries(TYPE_WEIGHTS)) for (let k = 0; k < w; k++) TYPE_BAG.push(t);
 
 const PARKING_POINTS = [
   { axis: 'z', road: 200, p: -50, dir: 1, kind: 'parking' },
@@ -160,13 +168,16 @@ function buildRoadSigns(group) {
 
 function buildStreetLights(group) {
   const poles = [], bulbs = [];
+  const SL = LIGHT_CFG.street || {};
+  const poolLong = Number(SL.poolSize?.[0] ?? 17), poolShort = Number(SL.poolSize?.[1] ?? 11);
+  const jitter = Number(SL.jitter ?? 0.16);
   for (const road of ALL_ROADS) for (const axis of ['x', 'z']) {
     for (let p = -220; p <= 220; p += 44) for (const side of [-1, 1]) {
       const x = axis === 'z' ? road + side * 10.5 : p;
       const z = axis === 'z' ? p : road + side * 10.5;
       poles.push(transform(x, 2.4, z, 0.1, 4.8, 0.1));
       poles.push(transform(x, 4.65, z, 0.75, 0.08, 0.08));
-      bulbs.push({ x, z });
+      bulbs.push({ x, z, axis });
     }
   }
   instancedBoxes(group, poles, new THREE.MeshStandardMaterial({ color: 0x3d4445, roughness: 0.8 }));
@@ -176,8 +187,42 @@ function buildStreetLights(group) {
     dummy.position.set(p.x, 4.55, p.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); bulbMesh.setMatrixAt(i, dummy.matrix);
   });
   bulbMesh.instanceMatrix.needsUpdate = true; group.add(bulbMesh);
+
+  // 贴地光池：沿道路拉长的椭圆 + 多段柔和衰减，避免正圆死白贴片。
+  // 每盏灯用 instanceColor 做亮度微差，打散整齐划一的贴纸感。
+  const poolCv = document.createElement('canvas'); poolCv.width = poolCv.height = 128;
+  const pctx = poolCv.getContext('2d');
+  const pgrd = pctx.createRadialGradient(64, 64, 0, 64, 64, 62);
+  pgrd.addColorStop(0,    'rgba(255,226,168,0.42)');
+  pgrd.addColorStop(0.18, 'rgba(255,214,150,0.26)');
+  pgrd.addColorStop(0.45, 'rgba(255,202,140,0.10)');
+  pgrd.addColorStop(0.75, 'rgba(255,196,135,0.025)');
+  pgrd.addColorStop(1,    'rgba(255,190,130,0)');
+  pctx.fillStyle = pgrd; pctx.fillRect(0, 0, 128, 128);
+  const poolTex = new THREE.CanvasTexture(poolCv); poolTex.colorSpace = THREE.SRGBColorSpace;
+  glowPoolMaterial = new THREE.MeshBasicMaterial({
+    map: poolTex, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
+  });
+  if (SL.poolColor) glowPoolMaterial.color.setHex(Number(SL.poolColor));
+  const poolMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowPoolMaterial, bulbs.length);
+  bulbs.forEach((p, i) => {
+    // plane 经 rotateX(-90°) 后局部 y 对应世界 -z：sx 为世界 X 尺寸，sy 为世界 Z 尺寸
+    const sx = p.axis === 'z' ? poolShort : poolLong;
+    const sz = p.axis === 'z' ? poolLong : poolShort;
+    dummy.position.set(p.x, 0.06, p.z); dummy.rotation.set(-Math.PI / 2, 0, 0); dummy.scale.set(sx, sz, 1);
+    dummy.updateMatrix(); poolMesh.setMatrixAt(i, dummy.matrix);
+    const n = Math.sin(i * 12.9898) * 43758.5453;
+    const rand = n - Math.floor(n);                 // 0..1，保证亮度微差为正
+    const v = 1 - jitter / 2 + rand * jitter;
+    poolMesh.setColorAt(i, new THREE.Color(v, v, v));
+  });
+  poolMesh.instanceMatrix.needsUpdate = true;
+  if (poolMesh.instanceColor) poolMesh.instanceColor.needsUpdate = true;
+  poolMesh.renderOrder = 3;
+  group.add(poolMesh);
   for (const road of [-100, 100]) for (const cross of [-100, 100]) {
-    const light = new THREE.PointLight(0xffc87c, 0, 20, 2);
+    const light = new THREE.PointLight(0xffc87c, 0, 22, 2);
     light.position.set(road + 4, 4.4, cross + 4); light.castShadow = false; light.visible = false;
     streetPointLights.push(light); group.add(light);
   }
@@ -204,7 +249,7 @@ function buildVehicles(group) {
     const road = VEHICLE_ROADS[(i >> 1) % VEHICLE_ROADS.length];
     const dir = i % 4 < 2 ? 1 : -1;
     const laneIndex = (i >> 2) % 2;
-    const type = TYPE_NAMES[i % TYPE_NAMES.length];
+    const type = TYPE_BAG[i % TYPE_BAG.length];
     const spec = TYPES[type];
     vehicles.push({
       axis, road, dir, laneIndex, lane: laneOffset(dir, laneIndex), p: -220 + (i % 16) * 28,
@@ -216,24 +261,80 @@ function buildVehicles(group) {
   bodyMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0.12 }), count);
   cabinMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x9fb3bc, roughness: 0.3, metalness: 0.08 }), count);
   detailMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 }), count);
-  wheelMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12), new THREE.MeshStandardMaterial({ color: 0x17191a, roughness: 0.95 }), count * 4);
+  wheelMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.31, 0.31, 0.22, 14), new THREE.MeshStandardMaterial({ color: 0x17191a, roughness: 0.95 }), count * 4);
   headlightMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xfff2c2, emissive: 0xffd88a, emissiveIntensity: 2.4 }), count * 2);
-  const beamCanvas = document.createElement('canvas'); beamCanvas.width = 64; beamCanvas.height = 128;
-  const beamCtx = beamCanvas.getContext('2d');
-  const gradient = beamCtx.createLinearGradient(0, 0, 0, 128);
-  gradient.addColorStop(0, 'rgba(255,235,180,0.65)'); gradient.addColorStop(1, 'rgba(255,235,180,0)');
-  beamCtx.fillStyle = gradient; beamCtx.fillRect(0, 0, 64, 128);
-  const beamTexture = new THREE.CanvasTexture(beamCanvas);
-  beamMaterial = new THREE.MeshBasicMaterial({ map: beamTexture, color: 0xffe4a8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  const beamGeometry = new THREE.PlaneGeometry(3.4, 7); beamGeometry.rotateX(-Math.PI / 2);
+
+  // 体积光柱：从大灯向前下方扩散的锥筒，顶点 alpha 沿轴向衰减；
+  // 替代原先贴地的矩形渐变贴片（那个像一块发光地毯）。
+  const HL = LIGHT_CFG.headlight || {};
+  const beamLen = Number(HL.beamLength ?? 9);
+  const beamColor = new THREE.Color(Number(HL.color ?? 0xfff0cf));
+  const beamGeometry = makeBeamGeometry(beamLen, beamColor);
+  beamMaterial = new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0, depthWrite: false,
+    side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+  });
   beamMesh = new THREE.InstancedMesh(beamGeometry, beamMaterial, count);
-  for (const mesh of [bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh]) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  // 地面光斑：车头前方柔和椭圆，替代贴片矩形；沿车行方向拉长。
+  const spotCv = document.createElement('canvas'); spotCv.width = spotCv.height = 128;
+  const sctx = spotCv.getContext('2d');
+  const sgrd = sctx.createRadialGradient(64, 64, 0, 64, 64, 62);
+  sgrd.addColorStop(0,    'rgba(255,246,214,0.38)');
+  sgrd.addColorStop(0.25, 'rgba(255,238,198,0.20)');
+  sgrd.addColorStop(0.6,  'rgba(255,230,185,0.05)');
+  sgrd.addColorStop(1,    'rgba(255,225,180,0)');
+  sctx.fillStyle = sgrd; sctx.fillRect(0, 0, 128, 128);
+  const spotTex = new THREE.CanvasTexture(spotCv); spotTex.colorSpace = THREE.SRGBColorSpace;
+  headlightPoolMaterial = new THREE.MeshBasicMaterial({
+    map: spotTex, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
+  });
+  if (HL.color) headlightPoolMaterial.color.setHex(Number(HL.color));
+  const spotGeo = new THREE.PlaneGeometry(1, 1); spotGeo.rotateX(-Math.PI / 2);
+  headlightPoolMesh = new THREE.InstancedMesh(spotGeo, headlightPoolMaterial, count);
+
+  for (const mesh of [bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh, headlightPoolMesh]) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   vehicles.forEach((v, i) => {
     bodyMesh.setColorAt(i, new THREE.Color(v.color));
     detailMesh.setColorAt(i, new THREE.Color(v.type === 'ambulance' ? 0xd94037 : v.type === 'taxi' ? 0x222222 : v.type === 'fire' ? 0xd8d8d0 : 0x555b58));
   });
   bodyMesh.instanceColor.needsUpdate = detailMesh.instanceColor.needsUpdate = true;
-  group.add(bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh);
+  group.add(bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh, headlightPoolMesh);
+}
+
+/**
+ * 锥筒光束：局部 +Z 为车头朝向，灯位在原点。
+ * 半径随距离扩张、中心线下沉，顶端更亮并向远端衰减；RGBA 顶点色控制轴向 alpha。
+ */
+function makeBeamGeometry(length, color) {
+  const rings = [
+    { z: 0.0,            r: 0.12, y: 0.0,   a: 0.95 },
+    { z: length * 0.18,  r: 0.34, y: -0.06, a: 0.55 },
+    { z: length * 0.55,  r: 0.78, y: -0.22, a: 0.20 },
+    { z: length,         r: 1.30, y: -0.42, a: 0.0  },
+  ];
+  const SEG = 8;
+  const pos = [], col = [], idx = [];
+  for (const ring of rings) {
+    for (let s = 0; s < SEG; s++) {
+      const ang = (s / SEG) * Math.PI * 2;
+      pos.push(Math.cos(ang) * ring.r, ring.y + Math.sin(ang) * ring.r * 0.55, ring.z);
+      col.push(color.r, color.g, color.b, ring.a);
+    }
+  }
+  for (let k = 0; k < rings.length - 1; k++) {
+    for (let s = 0; s < SEG; s++) {
+      const a = k * SEG + s, b = k * SEG + (s + 1) % SEG;
+      const c = (k + 1) * SEG + s, d = (k + 1) * SEG + (s + 1) % SEG;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(idx);
+  return g;
 }
 
 function nextIntersection(v) {
@@ -339,6 +440,28 @@ function updateVehicleState(v, dt) {
   }
 }
 
+// ---- 高架桥（东西向上跨 ±100/±100 与 -100/-100 路口）----
+// 桥面 6.5-7.2m；主跨 |x-桥心|<45 为平段，两端 62m 坡道线性升降
+const VIADUCTS = [{ x: 100, z: 100 }, { x: -100, z: -100 }];
+const VIADUCT_DECK = 7.2, VIADUCT_SPAN = 45, VIADUCT_RAMP = 62;
+// 车辆在某位置的桥面高度（仅东西向车辆上桥）；null = 地面
+function viaductHeight(x, road) {
+  for (const vd of VIADUCTS) {
+    if (road !== vd.z) continue;                    // 只有沿 z=±100 东西行驶的车经过桥
+    const dx = Math.abs(x - vd.x);
+    if (dx < VIADUCT_SPAN) return VIADUCT_DECK;     // 主跨
+    if (dx < VIADUCT_SPAN + VIADUCT_RAMP) {
+      const t = (dx - VIADUCT_SPAN) / VIADUCT_RAMP; // 坡道 0..1
+      return VIADUCT_DECK * (1 - t) + 0.15 * t;
+    }
+  }
+  return null;
+}
+// 上桥分流：外侧车道（laneIndex=1）的私家车/出租/SUV 上桥，其余走地面
+function usesViaduct(v) {
+  return v.axis === 'x' && (v.laneIndex === 1) && ['private', 'taxi', 'suv'].includes(v.type);
+}
+
 function setInstance(mesh, index, x, y, z, yaw, sx, sy, sz, visible = true) {
   dummy.position.set(x, y, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(visible ? sx : 0.001, visible ? sy : 0.001, visible ? sz : 0.001);
   dummy.updateMatrix(); mesh.setMatrixAt(index, dummy.matrix);
@@ -351,43 +474,71 @@ function renderVehicles(dt) {
       setInstance(cabinMesh, i, 0, -10, 0, 0, 1, 1, 1, false);
       setInstance(detailMesh, i, 0, -10, 0, 0, 1, 1, 1, false);
       setInstance(beamMesh, i, 0, -10, 0, 0, 1, 1, 1, false);
+      setInstance(headlightPoolMesh, i, 0, -10, 0, 0, 1, 1, 1, false);
       for (let w = 0; w < 4; w++) setInstance(wheelMesh, i * 4 + w, 0, -10, 0, 0, 1, 1, 1, false);
       for (let w = 0; w < 2; w++) setInstance(headlightMesh, i * 2 + w, 0, -10, 0, 0, 1, 1, 1, false);
       return;
     }
     const pose = v.turn ? updateTurn(v, shouldYield(v) ? 0 : dt) : basePose(v);
     const spec = TYPES[v.type], [width, height, length] = spec.size;
-    setInstance(bodyMesh, i, pose.x, height / 2 + 0.18, pose.z, pose.yaw, width, height, length);
-    const cabinLength = ['fire','truck','construction'].includes(v.type) ? 1.8 : v.type === 'school' ? 5.8 : v.type === 'ambulance' ? 3.4 : 2.0;
-    setInstance(cabinMesh, i, pose.x, height + 0.55, pose.z, pose.yaw, width * 0.84, v.type === 'school' ? 0.85 : 0.65, cabinLength);
+    // 高架分流：东西向外侧车道的小车驶上桥面（坡道线性升降）
+    let elev = 0;
+    if (usesViaduct(v)) {
+      const vh = viaductHeight(pose.x, v.road);
+      if (vh !== null) elev = vh;
+    }
+    const baseY = 0.16 + elev;
+    setInstance(bodyMesh, i, pose.x, height / 2 + baseY, pose.z, pose.yaw, width, height, length);
+    // 座舱：cabin = [宽比例, 高, 长, 前移量]——轿车前置座舱+后备箱，面包车/巴士通长
+    const [cw2, ch2, cl2, cf2] = spec.cabin || [width * 0.84, 0.62, 1.9, 0.35];
+    const cz = Math.cos(pose.yaw), sz = Math.sin(pose.yaw);
+    const cabinOff = length / 2 - cl2 / 2 - cf2;
+    setInstance(cabinMesh, i,
+      pose.x + cz * cabinOff, height + ch2 / 2 + 0.12 + elev,
+      pose.z + sz * cabinOff, pose.yaw, cw2, ch2, cl2);
     let detail = [0.001, 0.001, 0.001], detailY = height + 1;
     if (v.type === 'taxi') detail = [0.6, 0.28, 0.38];
     else if (v.type === 'fire') { detail = [0.35, 0.2, 4.4]; detailY = height + 1.0; }
     else if (v.type === 'ambulance') { detail = [width + 0.04, 0.18, 2.8]; detailY = height * 0.85; }
-    else if (v.type === 'construction') { detail = [1.4, 0.8, 2.2]; detailY = height + 0.8; }
-    else if (v.type === 'school') { detail = [0.5, 0.5, 0.12]; detailY = 1.3; }
-    setInstance(detailMesh, i, pose.x, detailY, pose.z, pose.yaw, ...detail);
+    else if (v.type === 'bus') { detail = [width + 0.05, 0.1, length * 0.85]; detailY = height * 0.6; }
+    else if (v.type === 'truck') { detail = [1.4, 0.7, 2.4]; detailY = height + 0.75; }
+    setInstance(detailMesh, i, pose.x, detailY + elev, pose.z, pose.yaw, ...detail);
     const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
     let wi = 0;
-    for (const lx of [-width / 2 - 0.04, width / 2 + 0.04]) for (const lz of [-length * 0.31, length * 0.31]) {
+    for (const lx of [-width / 2 - 0.02, width / 2 + 0.02]) for (const lz of [-length * 0.31, length * 0.31]) {
       const wx = pose.x + lx * c + lz * s, wz = pose.z - lx * s + lz * c;
-      dummy.position.set(wx, 0.43, wz); dummy.rotation.set(0, pose.yaw, Math.PI / 2); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); wheelMesh.setMatrixAt(i * 4 + wi++, dummy.matrix);
+      dummy.position.set(wx, 0.4 + elev, wz); dummy.rotation.set(0, pose.yaw, Math.PI / 2); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); wheelMesh.setMatrixAt(i * 4 + wi++, dummy.matrix);
     }
     const lightsOn = nightAmount > 0.08;
     let hi = 0;
     for (const lx of [-width * 0.32, width * 0.32]) {
       const lz = length / 2 + 0.04;
       const hx = pose.x + lx * c + lz * s, hz = pose.z - lx * s + lz * c;
-      setInstance(headlightMesh, i * 2 + hi++, hx, 0.55 + height * 0.25, hz, pose.yaw, 0.2, 0.14, 0.08, lightsOn);
+      setInstance(headlightMesh, i * 2 + hi++, hx, 0.55 + height * 0.25 + elev, hz, pose.yaw, 0.2, 0.14, 0.08, lightsOn);
     }
-    const beamDistance = length / 2 + 3.4;
+    // 车头方向：(sin yaw, cos yaw)。光柱原点贴在大灯高度，向车头前方展开。
+    const headY = 0.55 + height * 0.25 + elev;
     setInstance(beamMesh, i,
-      pose.x + Math.sin(pose.yaw) * beamDistance, 0.1,
-      pose.z + Math.cos(pose.yaw) * beamDistance,
+      pose.x + Math.sin(pose.yaw) * (length / 2), headY,
+      pose.z + Math.cos(pose.yaw) * (length / 2),
       pose.yaw, 1, 1, 1, lightsOn,
     );
+    // 地面光斑落在车头前方，长轴沿车行方向
+    const spotDistance = length / 2 + 4.2;
+    const spotLong = 4.2, spotShort = 2.6; // 长轴/短轴，避免与上方 sin 变量 sz 冲突
+    const sinY = Math.sin(pose.yaw), cosY = Math.cos(pose.yaw);
+    dummy.position.set(
+      pose.x + sinY * spotDistance, 0.07 + elev,
+      pose.z + cosY * spotDistance,
+    );
+    // 几何体已预旋转平铺到 XZ（局部 X=长轴，局部 Z=短轴）；
+    // 绕 Y 轴转 yaw-PI/2 使长轴指向车行方向。注意 scale 第二分量作用于已归零的 Y，
+    // 短轴必须放在第三分量。
+    dummy.rotation.set(0, pose.yaw - Math.PI / 2, 0);
+    dummy.scale.set(spotLong, 1, spotShort); dummy.updateMatrix();
+    headlightPoolMesh.setMatrixAt(i, dummy.matrix);
   });
-  for (const mesh of [bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh]) mesh.instanceMatrix.needsUpdate = true;
+  for (const mesh of [bodyMesh, cabinMesh, detailMesh, wheelMesh, headlightMesh, beamMesh, headlightPoolMesh]) mesh.instanceMatrix.needsUpdate = true;
 }
 
 function updateSignals() {
@@ -401,15 +552,22 @@ function updateSignals() {
 
 function updateLighting(dt) {
   nightAmount += (targetNight - nightAmount) * Math.min(1, dt * 3);
+  const SL = LIGHT_CFG.street || {}, HL = LIGHT_CFG.headlight || {};
   if (streetBulbMaterial) {
-    streetBulbMaterial.emissiveIntensity = nightAmount * 3.2;
-    streetBulbMaterial.color.setHex(nightAmount > 0.1 ? 0xffe0a0 : 0x77776b);
+    // 灯泡本体外发光增强，过 bloom 阈值后产生光晕
+    streetBulbMaterial.emissiveIntensity = 0.5 + nightAmount * Number(SL.bulbEmissive ?? 3.2);
+    streetBulbMaterial.color.setHex(nightAmount > 0.1 ? 0xffe9b8 : 0x77776b);
   }
   for (const light of streetPointLights) {
     light.visible = nightAmount > 0.02;
-    light.intensity = nightAmount * 4.2;
+    light.intensity = nightAmount * Number(SL.pointIntensity ?? 4.0);
   }
-  if (beamMaterial) beamMaterial.opacity = nightAmount * 0.32;
+  // 体积光柱与地面光斑：夜间淡入，避免白天出现伪光
+  if (beamMaterial) beamMaterial.opacity = nightAmount * Number(HL.beamOpacity ?? 0.9);
+  if (headlightPoolMaterial) headlightPoolMaterial.opacity = nightAmount * Number(HL.poolOpacity ?? 0.5);
+  if (glowPoolMaterial) {
+    glowPoolMaterial.opacity = nightAmount * Number(SL.poolOpacity ?? 0.30);
+  }
 }
 
 export function buildTraffic(scene) {

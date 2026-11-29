@@ -75,25 +75,25 @@ export function createPost(renderer, scene, camera, quality = 'high') {
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
-  // SSAO — contact shadows in corners (expensive, optional)
+  // SSAO — contact shadows in corners (expensive, optional).
+  // 通道始终创建，运行时切换只改 enabled，避免低画质启动后无法升级。
   let ssao = null;
-  if (quality === 'high') {
-    try {
-      ssao = new SSAOPass(scene, camera, w, h);
-      ssao.kernelRadius = 10;
-      ssao.minDistance = 0.002;
-      ssao.maxDistance = 0.12;
-      ssao.output = SSAOPass.OUTPUT.Default;
-      composer.addPass(ssao);
-    } catch (e) { console.warn('SSAO unavailable', e); }
-  }
+  try {
+    ssao = new SSAOPass(scene, camera, w, h);
+    ssao.kernelRadius = 10;
+    ssao.minDistance = 0.002;
+    ssao.maxDistance = 0.12;
+    ssao.output = SSAOPass.OUTPUT.Default;
+    ssao.enabled = quality === 'high';
+    composer.addPass(ssao);
+  } catch (e) { console.warn('SSAO unavailable', e); }
 
-  // Bloom — lantern/moon glow
-  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.1, 0.45, 1.08);
-  bloom.threshold = 1.08;
-  bloom.strength = 0.1;
-  bloom.radius = 0.45;
-  bloom.enabled = quality === 'high';
+  // Bloom — 灯笼/路灯/窗灯/霓虹光晕（夜景城市光辉的关键）
+  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.35, 0.55, 0.82);
+  bloom.threshold = 0.82;
+  bloom.strength = 0.35;
+  bloom.radius = 0.55;
+  bloom.enabled = quality !== 'low';
   composer.addPass(bloom);
 
   // Tone mapping + sRGB
@@ -119,10 +119,6 @@ export function createPost(renderer, scene, camera, quality = 'high') {
     grade,
     quality,
     render(dt) {
-      if (this.quality === 'low') {
-        renderer.render(scene, camera);
-        return;
-      }
       grade.uniforms.uTime.value += dt;
       composer.render(dt);
     },
@@ -137,7 +133,7 @@ export function createPost(renderer, scene, camera, quality = 'high') {
     setQuality(q) {
       this.quality = q;
       if (ssao) ssao.enabled = (q === 'high');
-      bloom.enabled = (q === 'high');
+      bloom.enabled = (q !== 'low');
     },
     setBloomStrength(s) { bloom.strength = s; },
   };

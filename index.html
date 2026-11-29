@@ -72,6 +72,11 @@
   .timebar .btn { padding: 6px 9px; font-size: 12px; flex: 1; text-align: center; }
   .timebar .btn.active { background: #4a6a8a; border-color: #4a6a8a; color: #eaf3fb; }
 
+  /* fixed acceptance viewpoints */
+  .viewbar { display: flex; gap: 5px; padding: 4px; }
+  .viewbar .btn { padding: 6px 9px; font-size: 12px; flex: 1; text-align: center; }
+  .viewbar .btn.active { background: var(--gold); border-color: var(--gold); color: #3a2c14; }
+
   /* settings drawer */
   #settings { top: 18px; right: 18px; width: 260px; padding: 16px; display: none; }
   #settings.show { display: block; }
@@ -226,6 +231,11 @@
         <button class="btn active" data-time="noon">午</button>
         <button class="btn" data-time="afternoon">夕</button>
         <button class="btn" data-time="night">夜</button>
+      </div>
+      <div class="viewbar">
+        <button class="btn" data-viewpoint="street">街</button>
+        <button class="btn" data-viewpoint="water">水</button>
+        <button class="btn" data-viewpoint="skyline">城</button>
       </div>
       <a class="btn" href="./preview.html">模型动态预览</a>
       <button class="btn" id="btnBuild">建造模式</button>

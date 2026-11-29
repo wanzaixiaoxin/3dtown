@@ -18,14 +18,14 @@ export const mixers = [];    // AnimationMixer list updated each frame
 // 避免大面积白墙的「素坯」感。
 function paintUntexturedBuildings(root) {
   const palettes = [
-    { wall: 0xc96f4a, roof: 0x3d4650 },   // 陶土红墙
-    { wall: 0xd9a441, roof: 0x4a4438 },   // 暖黄墙
-    { wall: 0x8a9ba8, roof: 0x2f3844 },   // 灰蓝墙
-    { wall: 0x9caf88, roof: 0x39423a },   // 青绿墙
-    { wall: 0xb98a6e, roof: 0x453c33 },   // 红棕墙
-    { wall: 0xcfc3a8, roof: 0x50483a },   // 沙色墙
-    { wall: 0x7f8ea0, roof: 0x333d4c },   // 靛蓝墙
-    { wall: 0xc4b8d4, roof: 0x43394f },   // 紫灰墙
+    { wall: 0xb8764f, roof: 0x3d4650 },   // 陶土红墙
+    { wall: 0xc9a052, roof: 0x4a4438 },   // 暖黄墙
+    { wall: 0x939d94, roof: 0x2f3844 },   // 灰绿墙
+    { wall: 0xa8987f, roof: 0x39423a },   // 沙棕墙
+    { wall: 0xb28a6e, roof: 0x453c33 },   // 红棕墙
+    { wall: 0xbfb39a, roof: 0x50483a },   // 灰沙墙
+    { wall: 0x8c9297, roof: 0x333d4c },   // 蓝灰墙
+    { wall: 0xa89888, roof: 0x43394f },   // 暖灰墙
   ];
   root.traverse((o) => {
     if (!o.isMesh) return;

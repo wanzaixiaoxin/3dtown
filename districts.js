@@ -141,11 +141,11 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
     return Math.abs(h);
   }
   function applyTint(inst, key, x, z, seed) {
-    // 微调量：亮度 ±8%，色相 ±4°，2 档屋顶加亮
+    // 微调量：亮度 ±8%，色相轻微 ±1.6°（避免跑出色系），整体降饱和防糖果感
     const h = tintHash(key + ':' + x + ':' + z + ':' + seed);
-    const mul = 0.92 + (h % 5) * 0.04;               // 0.92–1.08
-    const hueShift = ((h >> 3) % 9 - 4) / 60;        // ±0.067 hue
-    const lift = (h >> 6) % 3 === 0;                 // 1/3 概率墙体加亮一档
+    const mul = 0.94 + (h % 4) * 0.03;               // 0.94–1.03
+    const hueShift = ((h >> 3) % 5 - 2) / 120;       // ±0.017 hue
+    const lift = (h >> 6) % 3 === 0;
     const _c = new THREE.Color();
     inst.traverse(o => {
       if (!o.isMesh) return;
@@ -160,8 +160,8 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
         _c.getHSL(hsl);
         _c.setHSL(
           (hsl.h + hueShift + 1) % 1,
-          Math.min(1, hsl.s * 1.05),
-          Math.min(0.85, Math.max(0.12, hsl.l * mul + (lift ? 0.05 : 0))),
+          Math.min(0.55, hsl.s * 0.82),              // 饱和度压到 0.55 上限
+          Math.min(0.72, Math.max(0.14, hsl.l * mul + (lift ? 0.04 : 0))),
         );
         mm.color.copy(_c);
       }
@@ -629,6 +629,22 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
     for (const [x, z] of [[-28, -28], [28, -28], [-28, 28], [28, 28], [-14, -28], [14, 28], [-28, 12], [28, -12], [-20, 16], [20, -16], [-8, 32], [8, -32]]) {
       buildTree(group, x, z, 0.85);
     }
+    // 边界树带（C:S 公园边界从不平直）：四条边每 10m 一棵，交错收进
+    for (let e = -30; e <= 30; e += 10) {
+      const jx = (e % 20 === 0 ? 0 : 3);   // 交错
+      buildTree(group, e, -34 - jx * 0.4, 0.8);
+      buildTree(group, e, 34 + jx * 0.4, 0.8);
+      buildTree(group, -34 - jx * 0.4, e, 0.8);
+      buildTree(group, 34 + jx * 0.4, e, 0.8);
+    }
+    // 服务亭（东南角）+ 花带
+    box(group, 3, 2.6, 3, m.wood, 26, 1.3, 24);
+    add(group, new THREE.ConeGeometry(2.6, 1.4, 4), m.roofBrown, 26, 3.2, 24);
+    collider(26, 24, 3.4, 3.4, 3.4, 'house');
+    for (const [fx, fz] of [[-26, 8], [-22, 8], [-18, 8], [-14, 8]]) {
+      box(group, 3.2, 0.28, 1.4, mat(0xb75b45), fx, 0.15, fz);
+      for (let fi = -1; fi <= 1; fi++) box(group, 0.5, 0.35, 0.5, mat(0xe89ab5), fx + fi * 0.9, 0.42, fz);
+    }
     for (const [x, z] of [[-18, -14], [18, 14], [-24, 20], [24, -20]]) {
       box(group, 5, 0.25, 5, m.stoneLt, x, 0.12, z);
       box(group, 3.6, 0.3, 3.6, mat(0xb75b45), x, 0.3, z);
@@ -744,10 +760,31 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
     }
     assetHouse(group, 'qhouse3', 0, 0, 0, 7, 6, 6);
     assetHouse(group, 'windmill', 5, 6, Math.PI / 4, 6, 6, 8);
+    // 农业配套：暖棚×2 + 草垛×3 + 水渠 + 篱笆，填实空地
+    for (const [px, pz] of [[-24, 20], [-24, 32]]) {
+      // 暖棚：拱形骨架 + 白膜
+      box(group, 5, 0.15, 9, mat(0xe8ecdf), px, 1.9, pz);
+      for (const rr of [-4, -2, 0, 2, 4]) {
+        add(group, new THREE.TorusGeometry(2.2, 0.09, 6, 10, Math.PI), mat(0x8a9a7a), px, 0.15, pz + rr, Math.PI / 2);
+      }
+      collider(px, pz, 5, 9, 2.2, 'wall');
+    }
+    for (const [hx, hz] of [[24, 24], [26, 30], [22, 34]]) {
+      add(group, new THREE.CylinderGeometry(1.5, 1.7, 2.0, 10), mat(0xc9a94f), hx, 1.0, hz);
+      add(group, new THREE.ConeGeometry(1.6, 1.1, 10), mat(0xb8984a), hx, 2.5, hz);
+      collider(hx, hz, 3.2, 3.2, 3, 'wall');
+    }
+    // 灌溉水渠（沿农田东侧）
+    groundBox(group, 1.6, zone.d - 8, mat(0x4a6a7a), 14.5, 0);
+    // 篱笆（西南/东北角围合）
+    for (let fx = -30; fx <= -12; fx += 3) {
+      box(group, 0.16, 0.9, 0.16, m.woodDark, fx, 0.45, 36);
+      box(group, 2.8, 0.1, 0.08, m.wood, fx, 0.7, 36);
+    }
     for (const z of [-34, 34]) buildTree(group, -9, z, 0.8);
   }
 
-  // 物流仓储（角部地块）：两座仓库（Barn 体量）+ 装卸场 + 集装箱堆
+  // 物流仓储（角部地块）：两座仓库（Barn 体量）+ 装卸场 + 集装箱堆 + 办公配楼
   function logisticsBlock(group, zone) {
     ground(group, zone, 0x777064);
     groundBox(group, 20, 8, mat(0x8b8d88), 0, 10);
@@ -757,6 +794,24 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
     for (const [x, z, c] of [[-6, 10, 0], [0, 10, 1], [6, 10, 2], [-3, 7, 3]]) {
       box(group, 4.5, 2.2, 2.4, mat(boxColors[c]), x, 1.1, z);
     }
+    // 集装箱双层堆（南侧整齐堆场）
+    let ci = 0;
+    for (const cx of [-8, -2, 4, 10]) {
+      box(group, 4.5, 2.2, 2.4, mat(boxColors[ci % 4]), cx, 1.1, 20);
+      if (ci % 2 === 0) box(group, 4.5, 2.2, 2.4, mat(boxColors[(ci + 1) % 4]), cx, 3.3, 20);
+      ci++;
+    }
+    // 物流办公楼（配楼）+ 门卫
+    assetHouse(group, 'qhouse4', 12, 12, Math.PI, 8, 7, 6);
+    box(group, 2.2, 2.6, 2.2, mat(0x9aa0a4), 0, 1.3, 28);
+    box(group, 2.4, 0.3, 2.4, m.roofGrey, 0, 2.7, 28);
+    // 门架（园区大门横梁）
+    for (const gx of [-12, 12]) box(group, 0.4, 5.5, 0.4, mat(0x657b82), gx, 2.75, 28);
+    box(group, 24.8, 0.5, 0.5, mat(0x657b82), 0, 5.6, 28);
+    // 货车 ×2（装卸位）
+    box(group, 2.4, 2.6, 6.5, mat(0x657b82), -10, 1.45, 2);
+    box(group, 2.2, 2.2, 2.2, mat(0x8a7a3c), -10, 1.25, -2.2);
+    collider(-10, 0, 3, 10, 3, 'house');
   }
 
   // 火车站：站房（Bank 体量）+ 钟楼 + 双轨 + 雨棚站台 + 站前广场
@@ -788,6 +843,13 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
         }
       }
     }
+    // 两排车位间种植隔离带（草沟+矮树），打破纯黑沥青的大片单调
+    for (const lz of [-2, 2]) {
+      groundBox(group, zone.w - 12, 2.2, mat(0x668653), 0, lz);
+      for (let tx = -30; tx <= 30; tx += 12) buildTree(group, tx, lz, 0.65);
+    }
+    // 南缘行道树 + 收费亭
+    for (let tx = -32; tx <= 32; tx += 8) buildTree(group, tx, 14, 0.75);
     box(group, 3, 3, 3, mat(0x9aa3a8), 36, 1.5, -11);
     box(group, 3.2, 0.3, 3.2, m.roofGrey, 36, 3.2, -11);
     collider(36, -11, 3.4, 3.4, 3.4, 'house');
@@ -795,6 +857,9 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
       box(group, 0.14, 5, 0.14, m.stoneDk, x, 2.5, 0);
       box(group, 1.2, 0.1, 0.5, mat(0xe8e4d8), x, 5.05, 0);
     }
+    // 出入口道闸
+    box(group, 4.5, 0.14, 0.14, mat(0xc23b2e), -36, 1.0, 12);
+    box(group, 0.2, 1.1, 0.2, m.stoneDk, -38, 0.55, 12);
   }
 
   // 大型商业体街坊：山姆式大盒超市 + 停车场（占满 78×78 街坊）
@@ -864,29 +929,40 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
     const tier = dist < 210 ? 2 : dist < 320 ? 1 : 0; // 2=小高层 1=底商上住 0=民居
     if (tier === 2) return midRiseBlock(group, zone);
     if (tier === 1) return mixedUseQuarter(group, zone);
-    // tier 0：FBX 民居行列式（原有逻辑）
-    const grid = zone.w >= 70 ? 8 : 4;
-    const pitch = grid === 8 ? 9 : 4.4;
+    // tier 0：FBX 民居高密度行列式（10×10 网格，双巷道，~70 栋）
+    const grid = zone.w >= 70 ? 10 : 4;
+    const pitch = grid === 10 ? 7.2 : 4.4;
     const keys = ['qhouse1', 'qhouse2', 'qhouse3', 'qhouse4', 'qhouse5'];
     groundBox(group, zone.w, zone.d, mat(0x7c8175), 0, 0);
-    if (grid === 8) {
-      groundBox(group, zone.w, 3, m.roadStone, 0, 0);
-      groundBox(group, 3, zone.d, m.roadStone, 0, 0);
+    if (grid === 10) {
+      // 双巷道（3/7 位置），民居排间距 7.2m
+      for (const lanePos of [-14.4, 14.4]) {
+        groundBox(group, zone.w, 2.6, m.roadStone, 0, lanePos);
+        groundBox(group, 2.6, zone.d, m.roadStone, lanePos, 0);
+      }
     }
     let i = 0;
     for (let row = 0; row < grid; row++) for (let col = 0; col < grid; col++) {
-      if ((zone.variant + (grid === 8 ? 0 : 2)) % 2 === 0
-        ? (row % 4 === 3 || col % 4 === 3)
-        : (row >= 2 && row <= 5 && col >= 2 && col <= 5)) continue;
+      const laneRow = grid === 10 && (row === 2 || row === 7);
+      const laneCol = grid === 10 && (col === 2 || col === 7);
+      if (laneRow || laneCol) continue;                      // 巷道让位
+      if (grid === 10 && row >= 4 && row <= 5 && col >= 4 && col <= 5) continue; // 中央绿地
+      if (grid === 4 && (row >= 2 && row <= 5 && col >= 2 && col <= 5 || row === 1 || row === 2) && col >= 2 && col <= 5) continue;
       const x = (col - (grid - 1) / 2) * pitch;
       const z = (row - (grid - 1) / 2) * pitch;
       const rot = [0, Math.PI, Math.PI / 2, -Math.PI / 2][(col + row + zone.variant) % 4];
-      assetHouse(group, keys[(i + zone.variant) % keys.length], x, z, rot, 7, 6, 5.5);
+      assetHouse(group, keys[(i + zone.variant) % keys.length], x, z, rot, 6.2, 5.6, 5.5);
       i++;
     }
-    groundBox(group, grid === 8 ? 16 : 9, grid === 8 ? 16 : 9, mat(0x668653), 0, 0);
-    for (const [tx, tz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) buildTree(group, tx, tz, 0.75);
-    collider(0, 0, grid === 8 ? 15 : 8, grid === 8 ? 15 : 8, 2.5, 'wall');
+    if (grid === 10) {
+      groundBox(group, 14, 14, mat(0x668653), 0, 0);
+      for (const [tx, tz] of [[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]]) buildTree(group, tx, tz, 0.8);
+      collider(0, 0, 13, 13, 2.5, 'wall');
+    } else {
+      groundBox(group, 9, 9, mat(0x668653), 0, 0);
+      for (const [tx, tz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) buildTree(group, tx, tz, 0.75);
+      collider(0, 0, 8, 8, 2.5, 'wall');
+    }
   }
 
   // 中档：底商上住 6 栋（L 形围合）
@@ -909,11 +985,12 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
   function midRiseBlock(group, zone) {
     ground(group, zone, 0x8a8d85);
     const spots = [
-      [-22, -20, 34, 12], [22, -20, 30, 12], [-22, 20, 30, 12], [22, 20, 34, 12],
+      [-22, -24, 34, 11], [22, -24, 30, 11], [-24, 0, 11, 26, 1], [24, 0, 11, 26, 1],
+      [-22, 24, 30, 11], [22, 24, 34, 11],
     ];
-    for (const [x, z, w, d] of spots) {
-      // 板楼：主体 + 楼层横带 + 女儿墙
-      const h = 30 + (w === 34 ? 4 : 0);
+    for (const [x, z, w, d, vertical] of spots) {
+      // 板楼：主体 + 楼层横带 + 女儿墙（边缘两栋为纵向板楼）
+      const h = 30 + (w === 34 ? 4 : 0) + (vertical ? 6 : 0);
       const wall = mat(0xd8c9b0);
       const band = mat(0xf2ede2);
       box(group, w, h, d, wall, x, h / 2, z);
@@ -1015,52 +1092,82 @@ export function buildDistricts(parent, { buildHouse: baseHouse, buildTree: baseT
 // ---------------------------------------------------------------------------
 export function buildInterchange(parent, x, z) {
   const m = M();
-  const dummy = new THREE.Object3D();
-  const add = (geometry, material, px, py, pz, rotY = 0) => {
+  const add = (geometry, material, px, py, pz, rotZ = 0) => {
     const mesh = new THREE.Mesh(trackGeo(geometry), material);
-    mesh.position.set(px, py, pz); mesh.rotation.y = rotY;
+    mesh.position.set(px, py, pz); mesh.rotation.z = rotZ;
     mesh.castShadow = mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
   };
-  const deckMat = new THREE.MeshStandardMaterial({ color: 0x8d9094, roughness: 0.85 });
-  const pierMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.9 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xb6bcc0, roughness: 0.6, metalness: 0.3 });
-  const bridgeLen = 86, deckW = 13, deckY = 6.8;
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x585d61, roughness: 0.95 });   // 沥青桥面
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0xb4b9bd, roughness: 0.85 });   // 混凝土
+  const pierMat = new THREE.MeshStandardMaterial({ color: 0xa8adb1, roughness: 0.9 });
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0xe8b83f });
+  const bridgeLen = 96, rampLen = 62, deckW = 14, deckY = 7.2, railOff = deckW / 2 - 0.35;
+  const slope = Math.atan2(deckY - 0.12, rampLen);
 
-  // 主跨桥面（东西向）+ 引桥斜坡（两端下沉）
-  add(new THREE.BoxGeometry(bridgeLen, 0.8, deckW), deckMat, x, deckY, z);
-  const rampLen = 46;
-  for (const s of [-1, 1]) {
-    const ramp = add(new THREE.BoxGeometry(rampLen, 0.7, deckW), deckMat, x + s * (bridgeLen / 2 + rampLen / 2 - 2), deckY / 2 + 0.4, z);
-    ramp.rotation.z = -s * Math.atan2(deckY - 0.4, rampLen);
-    // 引道接地段
-    add(new THREE.BoxGeometry(30, 0.12, deckW), deckMat, x + s * (bridgeLen / 2 + rampLen + 13), 0.06, z);
-  }
-  // 桥墩（跨中 3 对圆柱）
-  for (const px of [-26, 0, 26]) {
-    for (const pz of [-deckW / 2 + 1.5, deckW / 2 - 1.5]) {
-      add(new THREE.CylinderGeometry(0.9, 1.1, deckY - 0.4, 10), pierMat, x + px, (deckY - 0.4) / 2, z + pz);
+  // ============ 一体式高架：主跨 + 两端直坡道，所有构件沿 X 轴连续 ============
+  // 主跨桥面
+  add(new THREE.BoxGeometry(bridgeLen, 0.55, deckW), deckMat, x, deckY, z);
+  // 主跨混凝土边梁（两侧，含倒角视觉）
+  for (const e of [-1, 1]) add(new THREE.BoxGeometry(bridgeLen, 0.9, 0.6), edgeMat, x, deckY - 0.12, z + e * (deckW / 2 - 0.3));
+  // 主跨黄色双实线
+  for (const e of [-0.4, 0.4]) add(new THREE.BoxGeometry(bridgeLen, 0.05, 0.35), lineMat, x, deckY + 0.3, z + e);
+  // 主跨金属护栏（横杆 + 立柱，两侧连续）
+  for (const e of [-1, 1]) {
+    add(new THREE.BoxGeometry(bridgeLen, 0.1, 0.12), edgeMat, x, deckY + 0.86, z + e * railOff);
+    for (let px = -bridgeLen / 2 + 2; px < bridgeLen / 2; px += 4) {
+      add(new THREE.BoxGeometry(0.12, 0.7, 0.12), edgeMat, x + px, deckY + 0.5, z + e * railOff);
     }
   }
-  // 防撞栏（桥面两侧通长）
+  // 两端直坡道（与主跨同宽同高，绕 Z 轴整体倾斜——保证端点严丝合缝）
   for (const s of [-1, 1]) {
-    add(new THREE.BoxGeometry(bridgeLen + rampLen * 1.6, 0.9, 0.25), railMat, x, deckY + 0.7, z + s * (deckW / 2));
+    const cx = x + s * (bridgeLen / 2 + rampLen / 2);
+    const cy = (deckY + 0.12) / 2 + 0.1;
+    add(new THREE.BoxGeometry(rampLen, 0.5, deckW), deckMat, cx, cy, z, -s * slope);
+    // 坡道边梁
+    for (const e of [-1, 1]) add(new THREE.BoxGeometry(rampLen, 0.9, 0.6), edgeMat, cx, cy, z + e * (deckW / 2 - 0.3), -s * slope);
+    // 坡道中线
+    add(new THREE.BoxGeometry(rampLen, 0.05, 0.35), lineMat, cx, cy + 0.28, z, -s * slope);
+    // 坡道护栏（横杆连续，随坡倾斜）
+    for (const e of [-1, 1]) {
+      add(new THREE.BoxGeometry(rampLen, 0.1, 0.12), edgeMat, cx, cy + 0.74, z + e * railOff, -s * slope);
+      for (let px = -rampLen / 2 + 2; px < rampLen / 2; px += 4) {
+        const localX = cx + px * Math.cos(slope) * s;
+        const localY = cy - px * Math.sin(slope) * s * -1;
+        add(new THREE.BoxGeometry(0.12, 0.7, 0.12), edgeMat, localX, localY + 0.35, z + e * railOff);
+      }
+    }
+    // 接地引道（与地面道路衔接）
+    add(new THREE.BoxGeometry(30, 0.1, deckW), deckMat, x + s * (bridgeLen / 2 + rampLen + 14), 0.07, z);
   }
-  // 四条苜蓿叶匝道：四分之一圆环坡道（内环 8m 外环 15m），从地面盘上桥
-  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    const cx = x + sx * 30, cz = z + sz * 30;
-    const ring = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(8, 15, 20, 1, 0, Math.PI / 2)),
-      new THREE.MeshStandardMaterial({ color: 0x84888c, roughness: 0.88, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(cx, 0.14, cz);
-    ring.rotation.z = sx * sz > 0 ? 0 : Math.PI / 2;
-    ring.receiveShadow = true;
-    parent.add(ring);
-    // 匝道护栏（内缘）
-    add(new THREE.TorusGeometry(8.2, 0.14, 6, 14, Math.PI / 2), railMat, cx, 0.55, cz, sx * sz > 0 ? 0 : Math.PI / 2);
+  // ============ 桥墩：主跨 3 组+坡道中部各 1 组 ============
+  // 双柱立于道路边缘（z=±6.8），避开车道中心（1.8/5.0），地面车流无阻通行
+  for (const px of [-32, 0, 32]) {
+    add(new THREE.BoxGeometry(1.3, 0.55, deckW - 1.2), edgeMat, x + px, deckY - 0.62, z);
+    for (const e of [-1, 1]) add(new THREE.CylinderGeometry(0.8, 1.0, deckY - 1.0, 12), pierMat, x + px, (deckY - 1.0) / 2, z + e * 6.8);
+  }
+  for (const s of [-1, 1]) {
+    const px = x + s * (bridgeLen / 2 + rampLen / 2);
+    const ph = deckY / 2;
+    add(new THREE.BoxGeometry(1.2, 0.5, deckW - 1.2), edgeMat, px, ph, z);
+    for (const e of [-1, 1]) add(new THREE.CylinderGeometry(0.75, 0.95, ph - 0.4, 12), pierMat, px, (ph - 0.4) / 2, z + e * 6.8);
+  }
+  // ============ 分流标线：坡道起点处地面车道白色直行箭头 + 上桥引导线 ============
+  for (const s of [-1, 1]) {
+    const rampStart = x + s * (bridgeLen / 2 + 2);
+    // 地面车道直行箭头（内侧车道，laneIndex=0 → 偏移 ±1.8）
+    for (const lane of [-1.8, 1.8]) {
+      add(new THREE.BoxGeometry(0.14, 0.03, 2.6), new THREE.MeshBasicMaterial({ color: 0xf1f0e8 }), rampStart + s * 14, 0.09, z + lane * s);
+      add(new THREE.BoxGeometry(0.5, 0.03, 0.7), new THREE.MeshBasicMaterial({ color: 0xf1f0e8 }), rampStart + s * 13, 0.09, z + lane * s);
+    }
+    // 上桥车道引导线（外侧车道 → 沿坡道向上的虚线）
+    for (let k = 0; k < 6; k++) {
+      const dx = s * (bridgeLen / 2 + 6 + k * 8);
+      const dy = deckY * (1 - (6 + k * 8) / rampLen) + 0.1;
+      if (dy < 0.2) continue;
+      add(new THREE.BoxGeometry(4, 0.04, 0.3), new THREE.MeshBasicMaterial({ color: 0xf1f0e8 }), dx, dy + 0.25, z + s * 5.0);
+    }
   }
 }
 

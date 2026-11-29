@@ -188,6 +188,50 @@ export function buildCommerce(parent, colliders, buildBanner) {
     }
   }
 
+  function decorateStreetFacade(g, shop, index, addBox, addMesh, mat) {
+    const style = index % 3;
+    if (style !== 1) {
+      for (let i = 0; i < 11; i++) {
+        const tile = addMesh(g, new THREE.CylinderGeometry(0.055, 0.055, 0.42, 8), mat(0x4c5b64), -2.35 + i * 0.47, 3.43, -2.8);
+        tile.rotation.z = Math.PI / 2;
+      }
+      for (const x of [-1.35, 1.35]) {
+        addBox(g, 0.95, 0.85, 0.08, mat(0x3c2a1d), x, 1.55, -1.78);
+        addBox(g, 0.78, 0.68, 0.04, mat(0xd9b47a), x, 1.55, -1.83);
+        addBox(g, 0.06, 0.68, 0.04, mat(0x3c2a1d), x, 1.55, -1.87);
+        addBox(g, 0.78, 0.06, 0.04, mat(0x3c2a1d), x, 1.55, -1.87);
+      }
+    }
+    if (style !== 0) {
+      const glass = new THREE.MeshStandardMaterial({ color: 0x8eb3bd, roughness: 0.18, metalness: 0.35, transparent: true, opacity: 0.55 });
+      disposables.materials.push(glass);
+      addBox(g, 2.2, 1.05, 0.05, glass, 0, 1.55, -1.79);
+      for (const x of [-1.1, 0, 1.1]) addBox(g, 0.045, 1.12, 0.07, mat(0x30383b), x, 1.55, -1.83);
+      addBox(g, 2.25, 0.05, 0.07, mat(0x30383b), 0, 1.02, -1.83);
+      addBox(g, 2.25, 0.05, 0.07, mat(0x30383b), 0, 2.08, -1.83);
+      const led = new THREE.MeshStandardMaterial({ color: 0xffd39a, emissive: 0xffbd6a, emissiveIntensity: 0.75, roughness: 0.45 });
+      disposables.materials.push(led);
+      addBox(g, 2.1, 0.035, 0.035, led, 0, 3.38, -2.86);
+    }
+    if (style === 1) {
+      const canopy = addBox(g, 5.0, 0.055, 1.2, mat(0x8eb3bd), 0, 3.42, -2.25);
+      canopy.rotation.x = -0.12;
+      for (const x of [-2.35, 2.35]) addBox(g, 0.055, 0.45, 0.055, mat(0x30383b), x, 3.2, -2.8);
+    }
+    if (index % 6 === 0) {
+      addBox(g, 0.75, 0.5, 0.75, mat(0xded7c9), -2.05, 0.25, -3.35);
+      const art = addMesh(g, new THREE.TorusGeometry(0.28, 0.055, 8, 20), mat(0xb18b52), -2.05, 0.85, -3.35);
+      art.rotation.set(0.4, 0.25, 0.25);
+      addBox(g, 0.22, 0.22, 0.22, mat(0x546a78), -1.78, 0.55, -3.35).rotation.y = 0.55;
+    }
+    if (index % 4 === 1) {
+      addBox(g, 0.7, 0.08, 0.5, mat(0x30383b), 2.05, 0.62, -3.05).rotation.x = -0.22;
+      addBox(g, 0.07, 0.65, 0.07, mat(0x30383b), 1.8, 0.33, -3.05);
+      addBox(g, 0.07, 0.65, 0.07, mat(0x30383b), 2.3, 0.33, -3.05);
+    }
+    if (index % 4 === 0) addBox(g, 1.3, 0.32, 0.42, mat(0x5d4029), -2.0, 0.22, -3.05);
+  }
+
   for (const [index, shop] of SHOPS.entries()) {
     const g = new THREE.Group();
     g.position.set(shop.x, 0, shop.z);
@@ -202,12 +246,14 @@ export function buildCommerce(parent, colliders, buildBanner) {
     signBack.rotation.y = 0;
     signBack.position.z += 0.01;
     g.add(signBack);
-    const awning = addBox(g, 5.05, 0.09, 1.25, accent, 0, 3.35, -2.25);
-    awning.rotation.x = -0.12;
-    // 布棚前沿的波浪垂边 + 挑杆，避免看起来像一块硬板
-    for (let i = 0; i < 7; i++) {
-      const flap = addBox(g, 0.7, 0.3 + (i % 2) * 0.09, 0.05, accent, -2.1 + i * 0.7, 3.13, -2.84);
-      flap.rotation.x = -0.12;
+    if (index % 3 !== 1) {
+      const awning = addBox(g, 5.05, 0.09, 1.25, accent, 0, 3.35, -2.25);
+      awning.rotation.x = -0.12;
+      // 布棚前沿的波浪垂边 + 挑杆，避免看起来像一块硬板
+      for (let i = 0; i < 7; i++) {
+        const flap = addBox(g, 0.7, 0.3 + (i % 2) * 0.09, 0.05, accent, -2.1 + i * 0.7, 3.13, -2.84);
+        flap.rotation.x = -0.12;
+      }
     }
     addBox(g, 5.1, 0.07, 0.07, m.woodDark, 0, 3.24, -2.86);
     // 店门两侧的灯笼：与门前外摆摊呼应，统一业态配色
@@ -216,6 +262,7 @@ export function buildCommerce(parent, colliders, buildBanner) {
     addBox(g, 2.5, 0.78, 0.65, m.wood, 0, 0.45, -2.2);
     addBox(g, 2.65, 0.12, 0.78, m.woodDark, 0, 0.9, -2.2);
     addGoods(g, shop, 0, -2.2, 0.96);
+    decorateStreetFacade(g, shop, index, addBox, addMesh, mat);
     addBox(g, 0.58, 0.58, 0.58, m.wood, 1.85, 0.3, -2.15);
     addBox(g, 0.52, 0.52, 0.52, m.wood, 1.85, 0.85, -2.15);
     addMesh(g, new THREE.CylinderGeometry(0.23, 0.18, 0.4, 8), mat(0x9b5d3f), -1.85, 0.22, -2.15);
@@ -285,6 +332,148 @@ export function buildCommerce(parent, colliders, buildBanner) {
   addBox(cart, 0.6, 0.6, 0.6, m.wood, 0.35, 1.25, -0.35);
   parent.add(cart);
   colliders.push({ minX: 2.1, maxX: 4.1, minZ: 256.2, maxZ: 258.8, top: 1.7, kind: 'prop' });
+
+  buildPedestrianStreetSample(parent, colliders);
+}
+
+// ===========================================================================
+//  古镇风情步行街样板段
+//  定位：现代都市底盘里的一条主题商业街。只做街面（骑楼/招牌/灯笼/铺装），
+//  不改变外围现代分区；范围用 town.config.json 的 pedestrianStreet 配置。
+// ===========================================================================
+function streetNameTexture(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#2b1c13'; ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#d9a441'; ctx.lineWidth = 8; ctx.strokeRect(6, 6, 500, 116);
+  ctx.fillStyle = '#f2dfb4';
+  ctx.font = 'bold 58px "Songti SC", "SimSun", serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 66);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  disposables.textures.push(texture);
+  return texture;
+}
+
+export function buildPedestrianStreetSample(parent, colliders) {
+  const PS = CONFIG.pedestrianStreet || {};
+  if (PS.enabled === false) return;
+
+  const zStart = Number(PS.zStart ?? -96);
+  const zEnd = Number(PS.zEnd ?? -4);
+  const span = zEnd - zStart;
+  if (span <= 8) return;
+
+  const m = M();
+  const zMid = (zStart + zEnd) / 2;
+  const arcadeX = Number(PS.arcadeX ?? 6.9);
+  const halfWidth = Number(PS.pavingHalfWidth ?? 6.6);
+  const spacing = Math.max(2, Number(PS.columnSpacing ?? 4));
+  const lanternSpacing = Math.max(6, Number(PS.lanternSpacing ?? 18));
+  const lanternY = Number(PS.lanternHeight ?? 3.6);
+
+  const g = new THREE.Group();
+  g.name = 'pedestrianStreetSample';
+  const add = (geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(trackGeo(geometry), material);
+    mesh.position.set(x, y, z);
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    return mesh;
+  };
+  const box = (w, h, d, material, x, y, z) => add(new THREE.BoxGeometry(w, h, d), material, x, y, z);
+
+  // 铺装：压在中央石板路之上，两侧深色边带给出清晰街廓
+  const paving = add(new THREE.PlaneGeometry(halfWidth * 2, span), m.stoneLt, 0, 0.075, zMid);
+  paving.rotation.x = -Math.PI / 2;
+  for (const side of [-1, 1]) {
+    const edge = add(new THREE.PlaneGeometry(0.22, span), m.stoneDk, side * (halfWidth - 0.11), 0.082, zMid);
+    edge.rotation.x = -Math.PI / 2;
+  }
+
+  // 骑楼：柱列 + 横梁 + 瓦顶 + 二层栏杆，形成连续檐口而非独立雨棚
+  const columnCount = Math.max(2, Math.floor(span / spacing) + 1);
+  const dummy = new THREE.Object3D();
+  const columnInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.24, 3.15, 0.24)), m.woodDark, columnCount * 2,
+  );
+  let ci = 0;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < columnCount; i++) {
+      dummy.position.set(side * arcadeX, 1.575, zStart + (span * i) / (columnCount - 1));
+      dummy.updateMatrix();
+      columnInst.setMatrixAt(ci++, dummy.matrix);
+    }
+  }
+  columnInst.instanceMatrix.needsUpdate = true;
+  columnInst.receiveShadow = true;
+  g.add(columnInst);
+
+  const railCount = Math.max(2, Math.floor(span / 2) + 1);
+  for (const side of [-1, 1]) {
+    box(0.34, 0.22, span, m.woodDark, side * arcadeX, 3.22, zMid);
+    box(3.4, 0.16, span, m.roofBlue, side * (arcadeX + 1.7), 3.58, zMid);
+    box(0.22, 0.18, span, m.roofGrey, side * (arcadeX - 0.04), 3.62, zMid);
+    box(0.12, 0.1, span, m.woodDark, side * arcadeX, 4.45, zMid);
+
+    const railInst = new THREE.InstancedMesh(
+      trackGeo(new THREE.BoxGeometry(0.08, 0.9, 0.08)), m.woodDark, railCount,
+    );
+    for (let i = 0; i < railCount; i++) {
+      dummy.position.set(side * arcadeX, 4.0, zStart + (span * i) / (railCount - 1));
+      dummy.updateMatrix();
+      railInst.setMatrixAt(i, dummy.matrix);
+    }
+    railInst.instanceMatrix.needsUpdate = true;
+    g.add(railInst);
+  }
+
+  // 跨街灯笼串：共享 m.lantern 材质，夜间随 applyTime 自动发光
+  for (let z = zStart + 10; z < zEnd - 2; z += lanternSpacing) {
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(-arcadeX, lanternY, z),
+      new THREE.Vector3(0, lanternY - 0.85, z),
+      new THREE.Vector3(arcadeX, lanternY, z),
+    );
+    add(new THREE.TubeGeometry(curve, 16, 0.025, 5, false), m.woodDark, 0, 0, 0);
+    for (const t of [0.18, 0.38, 0.62, 0.82]) {
+      const p = curve.getPoint(t);
+      const lantern = add(new THREE.SphereGeometry(0.16, 10, 8), m.lantern, p.x, p.y - 0.18, p.z);
+      lantern.scale.y = 1.18;
+      add(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 8), m.gold, p.x, p.y - 0.02, p.z);
+    }
+  }
+
+  // 两端牌坊：给 92m 长街一个明确的“进入古镇风情段”的信号
+  if (PS.entranceArch !== false) {
+    const plaqueTex = streetNameTexture(PS.name || '古镇风情步行街');
+    const plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.85, side: THREE.DoubleSide });
+    disposables.materials.push(plaqueMat);
+    for (const z of [zStart + 0.6, zEnd - 0.6]) {
+      for (const side of [-1, 1]) {
+        const px = side * (arcadeX + 0.4);
+        box(0.38, 4.6, 0.38, m.woodDark, px, 2.3, z);
+        colliders.push({ minX: px - 0.19, maxX: px + 0.19, minZ: z - 0.19, maxZ: z + 0.19, top: 4.6, kind: 'prop' });
+      }
+      box((arcadeX + 0.4) * 2 + 0.5, 0.3, 0.5, m.woodDark, 0, 4.6, z);
+      const plaque = add(new THREE.PlaneGeometry(2.5, 0.62), plaqueMat, 0, 4.12, z + 0.26);
+      plaque.rotation.y = z < zMid ? 0 : Math.PI;
+    }
+  }
+
+  // 街边花箱：少量点缀，避免骑楼长段过于单薄
+  for (const z of [zStart + 22, zMid, zEnd - 22]) {
+    for (const side of [-1, 1]) {
+      const px = side * (halfWidth - 0.85);
+      box(1.0, 0.45, 1.5, m.woodDark, px, 0.3, z);
+      const shrub = add(new THREE.SphereGeometry(0.46, 10, 8), m.leaf, px, 0.78, z);
+      shrub.scale.set(1.0, 0.8, 1.25);
+    }
+  }
+
+  parent.add(g);
 }
 
 // ===========================================================================
