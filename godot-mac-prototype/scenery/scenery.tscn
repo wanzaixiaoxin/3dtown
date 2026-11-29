@@ -1,0 +1,20 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenery/scenery.gd" id="1_scn"]
+
+[node name="Scenery" type="Node3D"]
+script = ExtResource("1_scn")
+
+[node name="Water" type="MultiMeshInstance3D" parent="."]
+
+[node name="Cylinders" type="MultiMeshInstance3D" parent="."]
+
+[node name="Roofs" type="MultiMeshInstance3D" parent="."]
+
+[node name="Boxes" type="MultiMeshInstance3D" parent="."]
+
+[node name="Foliage" type="MultiMeshInstance3D" parent="."]
+
+[node name="Boats" type="MultiMeshInstance3D" parent="."]
+
+[node name="RealProps" type="Node3D" parent="."]

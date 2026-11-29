@@ -1,0 +1,26 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://traffic/traffic.gd" id="1_traffic"]
+
+[node name="Traffic" type="Node3D"]
+script = ExtResource("1_traffic")
+
+[node name="BodyCold" type="MultiMeshInstance3D" parent="."]
+
+[node name="BodyWarm" type="MultiMeshInstance3D" parent="."]
+
+[node name="BodyCommercial" type="MultiMeshInstance3D" parent="."]
+
+[node name="BodySpecial" type="MultiMeshInstance3D" parent="."]
+
+[node name="Headlights" type="MultiMeshInstance3D" parent="."]
+
+[node name="Windows" type="MultiMeshInstance3D" parent="."]
+
+[node name="Wheels" type="MultiMeshInstance3D" parent="."]
+
+[node name="SignalPoles" type="MultiMeshInstance3D" parent="."]
+
+[node name="SignalRed" type="MultiMeshInstance3D" parent="."]
+
+[node name="SignalGreen" type="MultiMeshInstance3D" parent="."]

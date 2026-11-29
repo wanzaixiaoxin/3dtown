@@ -1373,7 +1373,9 @@
       "quality": "medium",
       "weather": "clear",
       "comfort": false,
-      "showFps": true
+      "showFps": true,
+      "showDetail": false,
+      "adaptive": false
     }
   },
   "characters": {

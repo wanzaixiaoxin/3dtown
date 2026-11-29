@@ -40,10 +40,14 @@ function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
 }
 
+// 自适应分辨率：帧时间超预算时自动下调像素比，稳定后回升。
+// 这是稳 60fps 最有效的手段——渲染像素数与像素比平方成正比。
+const adaptive = { enabled: false, scale: 1, min: 0.55, max: 1, hold: 0 };
+
 function targetPixelRatio() {
   if (settings.comfort) return Math.min(window.devicePixelRatio, 1.5);
-  const cap = settings.quality === 'high' ? 1.25 : settings.quality === 'medium' ? 0.85 : 0.75;
-  return Math.min(window.devicePixelRatio, cap);
+  const cap = settings.quality === 'high' ? 1.0 : settings.quality === 'medium' ? 0.85 : 0.7;
+  return Math.min(window.devicePixelRatio, cap * adaptive.scale);
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +107,7 @@ const _fpEye = new THREE.Vector3(), _fpDir = new THREE.Vector3();
 // ===========================================================================
 async function init() {
   loadSettings();
+  adaptive.enabled = settings.adaptive === true;
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0xc8d8e2);
@@ -177,7 +182,8 @@ async function init() {
 }
 
 function initRenderer() {
-  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  // 走 EffectComposer 时由 FXAA 做抗锯齿，原生 MSAA 是重复开销且显著拖慢。
+  renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(targetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
@@ -187,6 +193,8 @@ function initRenderer() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
+  // 关闭自动重置，逐帧手动 reset 以统计整帧（含后处理各 pass）的真实 draw call
+  renderer.info.autoReset = false;
   document.getElementById('app').appendChild(renderer.domElement);
 }
 
@@ -349,13 +357,36 @@ function bindUI() {
 
   const showFps = document.getElementById('showFps');
   const fpsReadout = document.getElementById('fpsReadout');
+  const perfReadout = document.getElementById('perfReadout');
   showFps.checked = settings.showFps !== false;
   fpsReadout.hidden = !showFps.checked;
+  if (perfReadout) perfReadout.hidden = !showFps.checked || !settings.showDetail;
   showFps.addEventListener('change', () => {
     settings.showFps = showFps.checked;
     fpsReadout.hidden = !showFps.checked;
+    if (perfReadout) perfReadout.hidden = !showFps.checked || !settings.showDetail;
     saveSettings();
   });
+
+  const adaptEl = document.getElementById('adaptiveRes');
+  if (adaptEl) {
+    adaptEl.checked = adaptive.enabled;
+    adaptEl.addEventListener('change', () => {
+      adaptive.enabled = adaptEl.checked;
+      settings.adaptive = adaptEl.checked;
+      if (!adaptive.enabled) adaptive.scale = 1;
+      onResize(); saveSettings();
+    });
+  }
+  const detailEl = document.getElementById('showDetail');
+  if (detailEl) {
+    detailEl.checked = settings.showDetail === true;
+    detailEl.addEventListener('change', () => {
+      settings.showDetail = detailEl.checked;
+      if (perfReadout) perfReadout.hidden = !detailEl.checked || !showFps.checked;
+      saveSettings();
+    });
+  }
 
   const inv = document.getElementById('invertY');
   inv.checked = settings.invertY;
@@ -873,10 +904,31 @@ function drawMinimap() {
 function animate() {
   const rawDt = clock.getDelta();
   const dt = Math.min(rawDt, 0.1);
+  renderer.info.reset();
 
-  fpsFrames++; fpsAccum += rawDt;
+    fpsFrames++; fpsAccum += rawDt;
   if (fpsAccum >= 0.5) {
+    const ms = 1000 * fpsAccum / fpsFrames;
     document.getElementById('statFps').textContent = Math.round(fpsFrames / fpsAccum);
+    if (settings.showDetail) {
+      const el = id => document.getElementById(id);
+      if (el('statMs')) el('statMs').textContent = ms.toFixed(1);
+      if (el('statDC')) el('statDC').textContent = renderer.info.render.calls;
+      if (el('statTri')) {
+        const t = renderer.info.render.triangles;
+        el('statTri').textContent = t >= 1000 ? (t / 1000).toFixed(0) + 'k' : t;
+      }
+    }
+    // 自适应：>20ms（<50fps）降一档，<14ms（>71fps）回升，带 2s 滞后防抖
+    if (adaptive.enabled) {
+      adaptive.hold = Math.max(0, adaptive.hold - 0.5);
+      let next = adaptive.scale;
+      if (ms > 20 && adaptive.scale > adaptive.min) next = Math.max(adaptive.min, adaptive.scale - 0.1);
+      else if (ms < 14 && adaptive.scale < adaptive.max) next = Math.min(adaptive.max, adaptive.scale + 0.05);
+      if (next !== adaptive.scale && adaptive.hold === 0) {
+        adaptive.scale = next; adaptive.hold = 2; onResize();
+      }
+    }
     fpsFrames = 0; fpsAccum = 0;
   }
 
@@ -929,6 +981,43 @@ window.__disposeTown = function () {
 
 // debug hook for automated verification
 window.__THREE = THREE; Object.defineProperty(window,'__renderer',{get:()=>renderer}); Object.defineProperty(window,'__post',{get:()=>post}); window.__wind = windUniforms; window.__traffic = trafficStats; window.__gait = applyGait; window.__setPost = (v)=>{ post = v; }; window.__town = { player, ladders, colliders, npcs, setView, applyViewpoint, applyTime, toggleBuilder, isBuilderEnabled, builderDebug, get view(){ return view; }, get viewpoint(){ return activeViewpoint; }, get camera(){ return camera; }, get scene(){ return scene; }, get world(){ return world; } };
+
+// 性能诊断：逐项开关后观察 FPS/帧时间变化，定位瓶颈。
+// 用法：__perf.detail(true) 显示详细 HUD；__perf.toggleSSAO(false) 逐项关闭测试。
+window.__perf = {
+  detail(on) {
+    settings.showDetail = on !== false;
+    const el = document.getElementById('perfReadout');
+    if (el) el.hidden = !settings.showDetail || document.getElementById('fpsReadout')?.hidden;
+    saveSettings();
+    return settings.showDetail;
+  },
+  stats() {
+    return {
+      fps: document.getElementById('statFps')?.textContent,
+      ms: document.getElementById('statMs')?.textContent,
+      drawCalls: renderer?.info.render.calls,
+      triangles: renderer?.info.render.triangles,
+      pixelRatio: renderer?.getPixelRatio(),
+      quality: post?.quality,
+      ssao: post?.ssao?.enabled,
+      bloom: post?.bloom?.enabled,
+      shadows: renderer?.shadowMap.enabled,
+    };
+  },
+  toggleSSAO(on)    { if (post?.ssao) post.ssao.enabled = on !== false; return post?.ssao?.enabled; },
+  toggleBloom(on)   { if (post?.bloom) post.bloom.enabled = on !== false; return post?.bloom?.enabled; },
+  toggleShadows(on) { if (renderer) { renderer.shadowMap.enabled = on !== false; renderer.shadowMap.needsUpdate = true; } return renderer?.shadowMap.enabled; },
+  setPixelRatio(r)  { adaptive.scale = r; adaptive.enabled = false; if (renderer) onResize(); return renderer?.getPixelRatio(); },
+  setQuality(q)     { if (post) { post.setQuality(q); settings.quality = q; onResize(); } return post?.quality; },
+  adaptive(on) {
+    adaptive.enabled = on !== false;
+    settings.adaptive = adaptive.enabled;
+    if (!adaptive.enabled) adaptive.scale = 1;
+    onResize(); saveSettings(); return adaptive.enabled;
+  },
+  get scale() { return adaptive.scale; },
+};
 
 // ===========================================================================
 init().catch((e) => {

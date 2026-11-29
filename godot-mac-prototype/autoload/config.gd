@@ -1,0 +1,188 @@
+# ref: GF1-GF10 | P2 全量移植冻结 GODOT_MAC_GDD.md 13
+# 引擎: Godot 4.7.2-stable。全量配置：渲染/城市/分区/配色/时辰/车流/NPC/机位/建造
+# 所有模块只读本文件；运行期状态在 GameState。
+extends Node
+
+# ---------- 渲染 ----------
+const PIXEL_SCALE_MIN: float = 0.5
+const PIXEL_SCALE_MAX: float = 1.0
+const PIXEL_SCALE_DEFAULT: float = 0.7
+const VIEWPORT_W: int = 2560
+const VIEWPORT_H: int = 1440
+
+var pixel_scale: float = PIXEL_SCALE_DEFAULT
+
+func _ready() -> void:
+	apply_pixel_scale(pixel_scale)
+
+func apply_pixel_scale(value: float) -> void:
+	pixel_scale = clampf(value, PIXEL_SCALE_MIN, PIXEL_SCALE_MAX)
+	var viewport: Viewport = get_viewport()
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = pixel_scale
+
+func pixel_scale_steps() -> Array[float]:
+	return [0.5, 0.6, 0.7, 0.85, 1.0] as Array[float]
+
+# ---------- 城市尺度 ----------
+# 统一地面基准：所有立体物底面对齐 GROUND_Y，薄层只做视觉铺装不参与占位
+const GROUND_Y: float = 0.0
+const ROAD_SURFACE_Y: float = 0.02
+const PAVING_SURFACE_Y: float = 0.03
+const WATER_SURFACE_Y: float = 0.035
+
+const CITY_SEED: int = 20261129
+const CITY_HALF: float = 260.0
+const AREA_SIZE: float = 100.0
+const DISTRICT_SIZE: float = 78.0
+const ROAD_LINES: Array[float] = [-240.0, -200.0, -100.0, 0.0, 100.0, 200.0, 240.0]
+const ROAD_WIDTH_MAIN: float = 14.0
+const ROAD_WIDTH_MINOR: float = 9.0
+const STREET_HALF_WIDTH: float = 7.0
+const STREET_LENGTH: float = 350.0
+const ARCADE_Z_START: float = -96.0
+const ARCADE_Z_END: float = -12.0
+const PLAZA_RADIUS: float = 11.0
+const WALL_HEIGHT: float = 3.6
+const WALL_THICKNESS: float = 1.4
+
+# 天际线四档（米）
+const SKYLINE_LOW_MIN: float = 8.0
+const SKYLINE_LOW_MAX: float = 12.0
+const SKYLINE_MID_MIN: float = 24.0
+const SKYLINE_MID_MAX: float = 48.0
+const SKYLINE_HIGH_MIN: float = 60.0
+const SKYLINE_HIGH_MAX: float = 100.0
+const SKYLINE_LANDMARK_MIN: float = 140.0
+const SKYLINE_LANDMARK_MAX: float = 180.0
+
+# ---------- 19 分区 ----------
+# kind: office/apartment/park/community/school/workshop/villas/police/fire/stadium/
+#       factory/logistics/farm/prison/station/parking/market/infill/gate
+# tier: low/mid/high/landmark/green
+const DISTRICTS: Array = [
+	{"key":"office_n",  "gx":-1,"gz":-1,"kind":"office",     "tier":"high"},
+	{"key":"office_e",  "gx": 1,"gz":-1,"kind":"office",     "tier":"high"},
+	{"key":"office_w",  "gx":-1,"gz": 1,"kind":"office",     "tier":"high"},
+	{"key":"office_s",  "gx": 1,"gz": 1,"kind":"office",     "tier":"high"},
+	{"key":"apt_n",     "gx": 0,"gz":-1,"kind":"apartment",  "tier":"mid"},
+	{"key":"apt_s",     "gx": 0,"gz": 1,"kind":"apartment",  "tier":"mid"},
+	{"key":"park_w",    "gx":-2,"gz": 0,"kind":"park",       "tier":"green"},
+	{"key":"park_e",    "gx": 2,"gz": 0,"kind":"park",       "tier":"green"},
+	{"key":"community", "gx":-1,"gz": 0,"kind":"community",  "tier":"low"},
+	{"key":"school",    "gx": 1,"gz": 0,"kind":"school",     "tier":"low"},
+	{"key":"workshop",  "gx":-2,"gz":-1,"kind":"workshop",   "tier":"low"},
+	{"key":"villas",    "gx": 2,"gz": 1,"kind":"villas",     "tier":"low"},
+	{"key":"police",    "gx":-2,"gz": 1,"kind":"police",     "tier":"low"},
+	{"key":"fire",      "gx": 2,"gz":-1,"kind":"fire",       "tier":"low"},
+	{"key":"stadium",   "gx": 0,"gz":-2,"kind":"stadium",    "tier":"mid"},
+	{"key":"factory",   "gx":-1,"gz":-2,"kind":"factory",    "tier":"low"},
+	{"key":"logistics", "gx": 1,"gz":-2,"kind":"logistics",  "tier":"low"},
+	{"key":"farm",      "gx":-2,"gz": 2,"kind":"farm",       "tier":"green"},
+	{"key":"station",   "gx": 2,"gz":-2,"kind":"station",    "tier":"mid"},
+]
+
+# 核心天际线锚点：地标与两栋高层，避开古镇中轴视线
+const LANDMARKS: Array = [
+	{"x": 150.0,"z": 165.0,"h": 165.0,"w": 16.0,"kind":"landmark"},
+	{"x": 120.0,"z":-120.0,"h":  92.0,"w": 13.0,"kind":"tower"},
+	{"x":-125.0,"z": 120.0,"h":  78.0,"w": 12.0,"kind":"tower"},
+]
+
+# ---------- 配色（古镇暖街 / 现代冷城） ----------
+const COL_WALL: Color = Color(0.914, 0.882, 0.824, 1.0)
+const COL_TILE: Color = Color(0.180, 0.227, 0.267, 1.0)
+const COL_WOOD: Color = Color(0.420, 0.290, 0.196, 1.0)
+const COL_RED: Color = Color(0.659, 0.227, 0.169, 1.0)
+const COL_LANTERN: Color = Color(1.0, 0.706, 0.353, 1.0)
+const COL_GLASS: Color = Color(0.318, 0.392, 0.475, 1.0)
+const COL_GLASS_WARM: Color = Color(0.470, 0.443, 0.388, 1.0)
+const COL_GROUND: Color = Color(0.110, 0.130, 0.150, 1.0)
+const COL_ROAD: Color = Color(0.160, 0.170, 0.180, 1.0)
+const COL_STONE: Color = Color(0.340, 0.310, 0.270, 1.0)
+const COL_WATER: Color = Color(0.090, 0.180, 0.220, 1.0)
+const COL_GREEN: Color = Color(0.180, 0.320, 0.200, 1.0)
+
+# 店铺 8 业态
+const SHOP_TYPES: Array = ["酒", "茶", "布", "药", "客栈", "米", "瓷", "书"]
+const SHOP_Z_POSITIONS: int = 26
+const SHOP_X_OFFSET: float = 10.1
+
+# ---------- 时辰 ----------
+# night_amount 0=白天 1=深夜；ambient/sun 为能量系数
+const TIME_PRESETS: Dictionary = {
+	"morning": {
+		"sky": Color(0.42, 0.52, 0.68, 1.0), "ambient": 0.85, "sun": 1.05,
+		"sun_color": Color(1.0, 0.86, 0.70, 1.0), "fog": Color(0.58, 0.64, 0.70, 1.0),
+		"exposure": 1.05, "night": 0.0, "sun_rotation": Vector3(-28.0, -35.0, 0.0),
+	},
+	"noon": {
+		"sky": Color(0.46, 0.62, 0.80, 1.0), "ambient": 1.0, "sun": 1.3,
+		"sun_color": Color(1.0, 0.97, 0.90, 1.0), "fog": Color(0.66, 0.72, 0.78, 1.0),
+		"exposure": 1.0, "night": 0.0, "sun_rotation": Vector3(-62.0, -20.0, 0.0),
+	},
+	"afternoon": {
+		"sky": Color(0.50, 0.46, 0.52, 1.0), "ambient": 0.72, "sun": 0.9,
+		"sun_color": Color(1.0, 0.68, 0.42, 1.0), "fog": Color(0.62, 0.54, 0.52, 1.0),
+		"exposure": 1.02, "night": 0.35, "sun_rotation": Vector3(-18.0, 40.0, 0.0),
+	},
+	"night": {
+		"sky": Color(0.035, 0.045, 0.075, 1.0), "ambient": 0.35, "sun": 0.40,
+		"sun_color": Color(0.60, 0.70, 0.92, 1.0), "fog": Color(0.08, 0.10, 0.16, 1.0),
+		"exposure": 1.18, "night": 1.0, "sun_rotation": Vector3(-48.0, -35.0, 0.0),
+	},
+}
+
+# ---------- 天气 ----------
+const WEATHER_SUN_SCALE: float = 0.55
+const WEATHER_EXPOSURE_SCALE: float = 0.88
+const WEATHER_FOG_NEAR_SCALE: float = 0.45
+const WEATHER_FOG_FAR_SCALE: float = 0.55
+
+# ---------- 车流 ----------
+const VEHICLE_COUNT: int = 64
+const VEHICLE_TYPES: Array = [
+	{"kind":"sedan",   "weight":30, "size":Vector3(1.9,1.25,4.2)},
+	{"kind":"hatch",   "weight":18, "size":Vector3(1.8,1.35,3.6)},
+	{"kind":"suv",     "weight":10, "size":Vector3(2.1,1.6,4.6)},
+	{"kind":"van",     "weight":10, "size":Vector3(2.1,1.9,5.2)},
+	{"kind":"bus",     "weight": 6, "size":Vector3(2.5,2.8,9.0)},
+	{"kind":"truck",   "weight":12, "size":Vector3(2.5,2.6,7.5)},
+	{"kind":"taxi",    "weight": 4, "size":Vector3(1.9,1.25,4.2)},
+	{"kind":"police",  "weight": 4, "size":Vector3(2.0,1.4,4.6)},
+]
+const TRAFFIC_LIGHT_CYCLE: float = 16.0
+const TRAFFIC_TURN_PROB: float = 0.42
+const TRAFFIC_SPEED: float = 8.0
+const TRAFFIC_NIGHT_RATIO: float = 0.35
+
+# ---------- NPC ----------
+const NPC_VILLAGER_COUNT: int = 26
+const NPC_KEEPER_COUNT: int = 6
+const NPC_TRAVELER_FROM: int = 16
+const NPC_FLOW_POOL: int = 22
+const NPC_FLOW_INITIAL: int = 14
+const NPC_ANIMAL_COUNT: int = 8
+const NPC_SMALL_COUNT: int = 4
+const NPC_SPEED: float = 1.25
+const NPC_NIGHT_SPEED_SCALE: float = 0.6
+
+# ---------- 固定机位 ----------
+# Godot 相机朝向：position -> target；参数对齐 town.config.json viewpoints
+const VIEWPOINTS: Dictionary = {
+	"street":  {"position":Vector3(0.0,6.2,-88.0),  "target":Vector3(0.0,1.6,-52.0)},
+	"water":   {"position":Vector3(-16.0,10.0,38.0),"target":Vector3(-16.0,0.8,14.0)},
+	"skyline": {"position":Vector3(150.0,115.0,165.0),"target":Vector3(10.0,16.0,-20.0)},
+}
+
+# ---------- 建造 ----------
+const BUILD_PLOT_X: float = 24.5
+const BUILD_PLOT_Z: float = 16.0
+const BUILD_GRID: float = 2.0
+const BUILD_SAVE_PATH: String = "user://godot_town_build.json"
+const BUILD_CATEGORIES: Array = [
+	{"name":"建筑", "items":["小民居","双层楼阁","凉亭","假山"]},
+	{"name":"植物", "items":["阔叶树","花树","松","垂柳","竹","灌木","花坛"]},
+	{"name":"陈设", "items":["石狮","铜鼎","幌旗"]},
+	{"name":"商铺", "items":["酒","茶","布","药","客栈","书"]},
+]

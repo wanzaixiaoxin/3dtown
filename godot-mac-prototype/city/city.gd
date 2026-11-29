@@ -1,0 +1,475 @@
+# ref: GF1, GF2, GF5, GF7 | P2 全量移植冻结 GODOT_MAC_GDD.md 13
+# ref: PF2, PF7 | 原型工程冻结快照 GODOT_MAC_GDD.md 7.1
+# 520m 全量城市：Config.DISTRICTS 的 19 分区 + Config.LANDMARKS 地标
+# 6 个 MultiMesh 组（low/mid/high/landmark/green/street），每组 1 个 draw call
+# 引擎: Godot 4.7.2-stable
+extends Node3D
+
+@onready var tier_low: MultiMeshInstance3D = $TierLow
+@onready var tier_mid: MultiMeshInstance3D = $TierMid
+@onready var tier_high: MultiMeshInstance3D = $TierHigh
+@onready var landmarks: MultiMeshInstance3D = $Landmarks
+@onready var green: MultiMeshInstance3D = $Green
+@onready var street_fronts: MultiMeshInstance3D = $StreetFronts
+@onready var real_buildings: Node3D = $RealBuildings
+
+const CORE_HALF: float = 70.0
+# 古镇核心真实 GLB 民居带：三条 x 带 × 九段 z，约 54 候选点（避让后实际更少）
+const ANCIENT_X_BANDS: Array[float] = [22.0, 38.0, 54.0]
+const ANCIENT_Z_STEP: float = 16.0
+const ANCIENT_Z_COUNT: int = 9
+const GROUPS: Array[String] = ["low", "mid", "high", "landmark", "green", "street"]
+
+var _groups: Dictionary = {}
+var _plan_boxes: Array = []
+
+func _ready() -> void:
+	for group in GROUPS:
+		_groups[group] = []
+	_generate_districts()
+	_generate_landmarks()
+	_generate_street_fronts()
+	_build_multimeshes()
+	_build_real_ancient_houses()
+
+# ---------- 真实 GLB 古镇民居（GF7 / G4） ----------
+# 用已转换的 qhouse/House/老宅模型替换核心区纯几何体，保持 Placement 避让。
+func _build_real_ancient_houses() -> void:
+	if real_buildings == null:
+		return
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + 4242
+	var placed: int = 0
+	for side in [-1.0, 1.0]:
+		for xi in range(ANCIENT_X_BANDS.size()):
+			var x: float = float(side) * ANCIENT_X_BANDS[xi]
+			for zi in range(ANCIENT_Z_COUNT):
+				var z: float = (float(zi) - float(ANCIENT_Z_COUNT - 1) * 0.5) * ANCIENT_Z_STEP
+				# 池塘 + 六角亭保留区，不摆民居
+				if absf(x + 16.0) < 13.0 and absf(z - 10.0) < 16.0:
+					continue
+				var h: float = rng.randf_range(8.0, 12.0)
+				var w: float = rng.randf_range(7.0, 10.0)
+				var box: AABB = AABB(
+					Vector3(x - w * 0.5, Config.GROUND_Y, z - w * 0.5),
+					Vector3(w, h, w))
+				if not Placement.is_free(box):
+					continue
+				# ANCIENT_HOUSES 前 12 项为老宅/商铺，后项为现代楼；这里只取老宅
+				var file: String = Assets.ANCIENT_HOUSES[rng.randi_range(0, 11)]
+				var node: Node3D = Assets.instance_model(file, real_buildings,
+					Vector3(x, Config.GROUND_Y, z), rng.randf_range(0.0, TAU), h, "roof")
+				if node == null:
+					continue
+				node.name = "AncientHouse_%d" % placed
+				Placement.register("ancient_%d" % placed, box)
+				placed += 1
+	print("CITY real_ancient_houses=", placed, " assets=", Assets.stats())
+
+# ---------- 生成入口 ----------
+
+func _generate_districts() -> void:
+	for index in range(Config.DISTRICTS.size()):
+		var district: Dictionary = Config.DISTRICTS[index]
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = Config.CITY_SEED + index
+		var center: Vector3 = Vector3(
+			float(district["gx"]) * Config.DISTRICT_SIZE,
+			0.0,
+			float(district["gz"]) * Config.DISTRICT_SIZE,
+		)
+		var kind: String = district["kind"]
+		var tier: String = district["tier"]
+		# 占位检查：分区中心若压在道路/广场/步行街上，跳过立体建筑只留规划框
+		# 占位框必须落在街区内：原 0.42 半宽(65m)横跨 x=100/z=100 道路，
+		# 导致 19 个分区全部 is_free=false 退化为规划框，现代高楼整片消失。
+		var half_span: float = Config.DISTRICT_SIZE * 0.26
+		var district_size: Vector3 = Vector3(half_span * 2.0, 2.0, half_span * 2.0)
+		var district_box: AABB = AABB(
+			center + Vector3(-half_span, Config.GROUND_Y, -half_span), district_size)
+		if not Placement.is_free(district_box):
+			# 二次机会：在附近街区找空位，而不是直接放弃整片城区
+			var spot: Vector3 = Placement.find_nearest_free(center, district_size)
+			if spot.y >= -900.0:
+				center = spot
+				district_box = AABB(
+					center + Vector3(-half_span, Config.GROUND_Y, -half_span), district_size)
+			if not Placement.is_free(district_box):
+				_plan_boxes.append({
+					"center": center + Vector3(0.0, 4.0, 0.0),
+					"size": Vector3(Config.DISTRICT_SIZE * 0.86, 8.0, Config.DISTRICT_SIZE * 0.86),
+					"color": _plan_color(kind, tier),
+				})
+				continue
+		Placement.register("district_%s" % str(district["key"]), district_box)
+		match kind:
+			"office": _build_office(rng, center, tier)
+			"apartment": _build_apartment(rng, center, tier)
+			"park": _build_park(rng, center)
+			"community": _build_community(rng, center)
+			"school": _build_school(rng, center)
+			"workshop": _build_workshop(rng, center)
+			"villas": _build_villas(rng, center)
+			"police": _build_police(rng, center)
+			"fire": _build_fire(rng, center)
+			"stadium": _build_stadium(rng, center)
+			"factory": _build_factory(rng, center)
+			"logistics": _build_logistics(rng, center)
+			"farm": _build_farm(rng, center)
+			"prison": _build_prison(rng, center)
+			"station": _build_station(rng, center)
+			_: _build_generic(rng, center, tier)
+		_plan_boxes.append({
+			"center": center + Vector3(0.0, 4.0, 0.0),
+			"size": Vector3(Config.DISTRICT_SIZE * 0.86, 8.0, Config.DISTRICT_SIZE * 0.86),
+			"color": _plan_color(kind, tier),
+		})
+
+func _generate_landmarks() -> void:
+	for index in range(Config.LANDMARKS.size()):
+		var lm: Dictionary = Config.LANDMARKS[index]
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = Config.CITY_SEED + 9000 + index
+		var x: float = float(lm["x"])
+		var z: float = float(lm["z"])
+		var h: float = float(lm["h"])
+		var w: float = float(lm["w"])
+		var lm_box: AABB = AABB(
+			Vector3(x - w * 1.1, Config.GROUND_Y, z - w * 1.1),
+			Vector3(w * 2.2, h, w * 2.2),
+		)
+		if not Placement.is_free(lm_box):
+			continue
+		Placement.register("landmark_%d" % index, lm_box)
+		_box("landmark", x, h * 0.5, z, w, h, w, _glass_color(rng))
+		_box("landmark", x, h + 3.0, z, w * 0.62, 6.0, w * 0.62, Config.COL_LANTERN)
+		_box("landmark", x, 5.0, z, w * 2.1, 10.0, w * 2.1, Config.COL_GLASS)
+		if h > 150.0:
+			_box("landmark", x, h + 14.0, z, 0.8, 22.0, 0.8, Config.COL_LANTERN)
+		_plan_boxes.append({
+			"center": Vector3(x, h * 0.5, z),
+			"size": Vector3(w, h, w),
+			"color": Config.COL_LANTERN,
+		})
+
+# ---------- 分区形态 ----------
+
+func _build_office(rng: RandomNumberGenerator, c: Vector3, tier: String) -> void:
+	var podium_h: float = 6.0
+	_box(tier, c.x, podium_h * 0.5, c.z, 52.0, podium_h, 52.0, _glass_color(rng, true))
+	for i in range(4):
+		var ox: float = (float(i % 2) - 0.5) * 26.0
+		var oz: float = (float(i / 2) - 0.5) * 26.0
+		var h: float = _height(rng, tier) * rng.randf_range(0.78, 1.0)
+		var w: float = rng.randf_range(11.0, 16.0)
+		_box(tier, c.x + ox, h * 0.5 + 2.0, c.z + oz, w, h, w, _glass_color(rng))
+		_box(tier, c.x + ox, h + 3.0, c.z + oz, w * 0.68, 2.0, w * 0.68, Config.COL_TILE)
+
+func _build_apartment(rng: RandomNumberGenerator, c: Vector3, tier: String) -> void:
+	for gx in range(3):
+		for gz in range(2):
+			var ox: float = (float(gx) - 1.0) * 21.0
+			var oz: float = (float(gz) - 0.5) * 26.0
+			var h: float = _height(rng, tier) * rng.randf_range(0.82, 1.02)
+			var w: float = rng.randf_range(9.0, 12.0)
+			_box(tier, c.x + ox, h * 0.5, c.z + oz, w, h, w * 1.2, _glass_color(rng, true))
+
+func _build_park(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_add("green", c.x, 0.15, c.z, 64.0, 0.3, 64.0, Config.COL_GREEN)
+	for i in range(10):
+		var x: float = c.x + rng.randf_range(-27.0, 27.0)
+		var z: float = c.z + rng.randf_range(-27.0, 27.0)
+		var th: float = rng.randf_range(4.0, 8.0)
+		_add("green", x, th * 0.5, z, 2.2, th, 2.2, Config.COL_WOOD)
+		_add("green", x, th + 2.2, z, 5.0, 4.4, 5.0, _green_color(rng))
+
+func _build_community(rng: RandomNumberGenerator, c: Vector3) -> void:
+	var width: float = 54.0
+	var depth: float = 42.0
+	for i in range(8):
+		var side: int = i / 2
+		var t: float = float(i % 2) - 0.5
+		var px: float = c.x
+		var pz: float = c.z
+		var sx: float = 20.0
+		var sz: float = 8.0
+		match side:
+			0:
+				px = c.x + t * width * 0.5
+				pz = c.z - depth * 0.5
+				sx = 20.0
+				sz = 8.0
+			1:
+				px = c.x + width * 0.5
+				pz = c.z + t * depth * 0.5
+				sx = 8.0
+				sz = 15.0
+			2:
+				px = c.x + t * width * 0.5
+				pz = c.z + depth * 0.5
+				sx = 20.0
+				sz = 8.0
+			_:
+				px = c.x - width * 0.5
+				pz = c.z + t * depth * 0.5
+				sx = 8.0
+				sz = 15.0
+		var h: float = _height(rng, "low")
+		_box("low", px, h * 0.5, pz, sx, h, sz, _low_color(rng))
+	_add("green", c.x, 0.12, c.z, 26.0, 0.24, 26.0, Config.COL_GREEN)
+
+func _build_school(rng: RandomNumberGenerator, c: Vector3) -> void:
+	var h: float = _height(rng, "low")
+	_box("low", c.x - 10.0, h * 0.5, c.z - 8.0, 38.0, h, 11.0, Config.COL_WALL)
+	_box("low", c.x + 18.0, h * 0.5, c.z + 4.0, 11.0, h, 30.0, Config.COL_WALL)
+	_box("low", c.x - 12.0, 4.5, c.z + 16.0, 34.0, 9.0, 10.0, Config.COL_GLASS_WARM)
+	_add("green", c.x + 8.0, 0.12, c.z - 18.0, 30.0, 0.24, 18.0, Config.COL_GREEN)
+	_box("low", c.x - 27.0, 6.0, c.z + 19.0, 0.6, 12.0, 0.6, Config.COL_RED)
+
+func _build_workshop(rng: RandomNumberGenerator, c: Vector3) -> void:
+	for i in range(3):
+		var ox: float = (float(i) - 1.0) * 20.0
+		var h: float = _height(rng, "low")
+		_box("low", c.x + ox, h * 0.5, c.z, 16.0, h, 28.0, _low_color(rng))
+		for k in range(3):
+			_box("low", c.x + ox, h + 1.2, c.z + (float(k) - 1.0) * 9.0, 14.4, 2.4, 3.0, Config.COL_GLASS_WARM)
+
+func _build_villas(rng: RandomNumberGenerator, c: Vector3) -> void:
+	for gx in range(4):
+		for gz in range(2):
+			var ox: float = (float(gx) - 1.5) * 17.0
+			var oz: float = (float(gz) - 0.5) * 23.0
+			var h: float = _height(rng, "low")
+			_box("low", c.x + ox, h * 0.5, c.z + oz, 10.0, h, 8.0, _low_color(rng))
+			_add("green", c.x + ox, 0.1, c.z + oz + 7.0, 9.0, 0.2, 5.0, Config.COL_GREEN)
+
+func _build_police(rng: RandomNumberGenerator, c: Vector3) -> void:
+	var h: float = _height(rng, "low")
+	var blue: Color = Color(0.36, 0.42, 0.52, 1.0)
+	_box("low", c.x, h * 0.5, c.z, 34.0, h, 20.0, blue)
+	_box("low", c.x - 12.0, 9.0, c.z + 4.0, 8.0, 18.0, 8.0, blue.lerp(Color.WHITE, 0.08))
+	_box("low", c.x + 10.0, 4.0, c.z + 14.0, 22.0, 8.0, 10.0, Config.COL_GLASS_WARM)
+	_box("low", c.x + 25.0, 3.0, c.z - 10.0, 2.0, 6.0, 2.0, Config.COL_RED)
+
+func _build_fire(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_box("low", c.x, 5.0, c.z + 4.0, 38.0, 10.0, 20.0, Config.COL_RED.lerp(Config.COL_WALL, 0.55))
+	_box("low", c.x + 16.0, 13.0, c.z - 12.0, 8.0, 26.0, 8.0, Config.COL_WALL)
+	for i in range(3):
+		_box("low", c.x - 11.0 + float(i) * 11.0, 2.5, c.z + 14.5, 9.0, 5.0, 0.8, Config.COL_TILE)
+
+func _build_stadium(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_add("green", c.x, 0.12, c.z, 46.0, 0.24, 30.0, Config.COL_GREEN)
+	for side in [-1.0, 1.0]:
+		_box("mid", c.x, 5.0, c.z + side * 17.0, 50.0, 10.0, 6.0, Config.COL_GLASS_WARM)
+		_box("mid", c.x + side * 26.0, 4.0, c.z, 6.0, 8.0, 32.0, Config.COL_GLASS_WARM)
+		for sx in [-1.0, 1.0]:
+			_box("mid", c.x + sx * 24.0, 11.0, c.z + side * 16.0, 1.5, 22.0, 1.5, Config.COL_WALL)
+
+func _build_factory(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_box("low", c.x - 8.0, 7.0, c.z, 40.0, 14.0, 32.0, Config.COL_GLASS_WARM)
+	_box("low", c.x + 22.0, 5.0, c.z + 8.0, 16.0, 10.0, 16.0, Config.COL_WALL)
+	var chimney_h: float = rng.randf_range(Config.SKYLINE_LOW_MAX, Config.SKYLINE_MID_MIN)
+	for i in range(2):
+		_box("low", c.x - 16.0 + float(i) * 14.0, chimney_h * 0.5, c.z - 10.0, 3.5, chimney_h, 3.5, Config.COL_RED)
+
+func _build_logistics(rng: RandomNumberGenerator, c: Vector3) -> void:
+	for i in range(3):
+		var oz: float = (float(i) - 1.0) * 20.0
+		_box("low", c.x, 6.0, c.z + oz, 42.0, 12.0, 15.0, Config.COL_GLASS_WARM)
+		for k in range(3):
+			_box("low", c.x - 24.0, 2.0, c.z + oz + (float(k) - 1.0) * 4.5, 6.0, 4.0, 3.0, Config.COL_TILE)
+
+func _build_farm(rng: RandomNumberGenerator, c: Vector3) -> void:
+	for i in range(4):
+		var ox: float = (float(i % 2) - 0.5) * 30.0
+		var oz: float = (float(i / 2) - 0.5) * 32.0
+		_add("green", c.x + ox, 0.2, c.z + oz, 26.0, 0.4, 26.0, _green_color(rng))
+		for k in range(3):
+			_add("green", c.x + ox - 9.0 + float(k) * 9.0, 1.6, c.z + oz, 2.2, 3.2, 2.2, Config.COL_GREEN)
+	_box("low", c.x, 5.0, c.z, 16.0, 10.0, 12.0, Config.COL_WOOD)
+
+func _build_prison(rng: RandomNumberGenerator, c: Vector3) -> void:
+	var h: float = _height(rng, "low")
+	_box("low", c.x, h * 0.5, c.z - 12.0, 34.0, h, 14.0, Config.COL_WALL)
+	_box("low", c.x + 16.0, 5.0, c.z + 12.0, 18.0, 10.0, 12.0, Config.COL_WALL)
+	for side in [-1.0, 1.0]:
+		_box("low", c.x + side * 30.0, 2.5, c.z, 2.0, 5.0, 54.0, Config.COL_WALL)
+
+func _build_station(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_box("mid", c.x, 9.0, c.z - 12.0, 46.0, 18.0, 22.0, Config.COL_GLASS_WARM)
+	_box("mid", c.x, 14.0, c.z + 14.0, 54.0, 2.0, 24.0, Config.COL_WALL)
+	for i in range(2):
+		_box("mid", c.x, 0.5, c.z + 12.0 + float(i) * 12.0, 56.0, 1.0, 5.0, Config.COL_STONE)
+	_box("mid", c.x - 20.0, 22.0, c.z - 12.0, 6.0, 44.0, 6.0, Config.COL_WALL)
+	_box("mid", c.x - 20.0, 30.0, c.z - 8.8, 3.0, 3.0, 0.5, Config.COL_LANTERN)
+
+func _build_generic(rng: RandomNumberGenerator, c: Vector3, tier: String) -> void:
+	for i in range(4):
+		var ox: float = (float(i % 2) - 0.5) * 24.0
+		var oz: float = (float(i / 2) - 0.5) * 24.0
+		var h: float = _height(rng, tier)
+		_box(tier, c.x + ox, h * 0.5, c.z + oz, 14.0, h, 14.0, _low_color(rng))
+
+# ---------- 步行街骑楼（G2） ----------
+
+func _generate_street_fronts() -> void:
+	var wood: Color = Config.COL_WOOD
+	var tile: Color = Config.COL_RED.lerp(Config.COL_TILE, 0.55)
+	var spacing: float = 6.0
+	var half: float = Config.STREET_LENGTH * 0.5
+	var posts: int = int(Config.STREET_LENGTH / spacing)
+	var arcade_len: float = Config.ARCADE_Z_END - Config.ARCADE_Z_START
+	var arcade_z: float = (Config.ARCADE_Z_START + Config.ARCADE_Z_END) * 0.5
+	for side in [-1.0, 1.0]:
+		var post_x: float = side * (Config.STREET_HALF_WIDTH - 1.0)
+		for i in range(posts + 1):
+			var z: float = -half + float(i) * spacing
+			_add("street", post_x, 1.7, z, 0.45, 3.4, 0.45, wood)
+		_add("street", side * (Config.STREET_HALF_WIDTH - 0.1), 3.55, 0.0, 2.6, 0.30, Config.STREET_LENGTH + 1.0, tile)
+		_add("street", side * (Config.STREET_HALF_WIDTH - 1.6), 5.7, arcade_z, 3.2, 0.24, arcade_len, tile)
+
+# ---------- 低层绘制工具 ----------
+
+# 古镇核心（|x|<70 且 |z|<70）只保留低层暖色体块
+func _box(tier: String, x: float, cy: float, z: float, w: float, h: float, d: float, color: Color) -> void:
+	var group: String = tier
+	var tint: Color = color
+	var height: float = h
+	var center_y: float = cy
+	if absf(x) < CORE_HALF and absf(z) < CORE_HALF:
+		group = "low"
+		tint = _ancient_color(x, z)
+		if height > Config.SKYLINE_LOW_MAX:
+			height = Config.SKYLINE_LOW_MAX
+			center_y = height * 0.5
+	var transform: Transform3D = Transform3D(Basis().scaled(Vector3(w, height, d)), Vector3(x, center_y, z))
+	_add_entry(group, transform, tint)
+
+func _add(group: String, x: float, cy: float, z: float, w: float, h: float, d: float, color: Color) -> void:
+	var transform: Transform3D = Transform3D(Basis().scaled(Vector3(w, h, d)), Vector3(x, cy, z))
+	_add_entry(group, transform, color)
+
+func _add_entry(group: String, transform: Transform3D, color: Color) -> void:
+	var entries: Array = _groups[group]
+	entries.append({"transform": transform, "color": color})
+
+func _height(rng: RandomNumberGenerator, tier: String) -> float:
+	match tier:
+		"high": return rng.randf_range(Config.SKYLINE_HIGH_MIN, Config.SKYLINE_HIGH_MAX)
+		"mid": return rng.randf_range(Config.SKYLINE_MID_MIN, Config.SKYLINE_MID_MAX)
+		"landmark": return rng.randf_range(Config.SKYLINE_LANDMARK_MIN, Config.SKYLINE_LANDMARK_MAX)
+		"green": return rng.randf_range(Config.SKYLINE_LOW_MIN, Config.SKYLINE_LOW_MAX)
+		_: return rng.randf_range(Config.SKYLINE_LOW_MIN, Config.SKYLINE_LOW_MAX)
+
+func _glass_color(rng: RandomNumberGenerator, warm: bool = false) -> Color:
+	var base: Color = Config.COL_GLASS_WARM if warm else Config.COL_GLASS
+	return Color(
+		clampf(base.r + rng.randf_range(-0.06, 0.06), 0.0, 1.0),
+		clampf(base.g + rng.randf_range(-0.06, 0.06), 0.0, 1.0),
+		clampf(base.b + rng.randf_range(-0.06, 0.06), 0.0, 1.0),
+		1.0,
+	)
+
+func _low_color(rng: RandomNumberGenerator) -> Color:
+	return Color(
+		rng.randf_range(0.46, 0.62),
+		rng.randf_range(0.40, 0.52),
+		rng.randf_range(0.34, 0.44),
+		1.0,
+	)
+
+func _green_color(rng: RandomNumberGenerator) -> Color:
+	return Color(
+		rng.randf_range(0.14, 0.26),
+		rng.randf_range(0.28, 0.42),
+		rng.randf_range(0.16, 0.24),
+		1.0,
+	)
+
+func _ancient_color(x: float, z: float) -> Color:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + int(x * 7.0) * 313 + int(z * 7.0) * 71
+	match rng.randi() % 4:
+		0: return Config.COL_WALL
+		1: return Config.COL_WOOD
+		2: return Config.COL_RED.lerp(Config.COL_WALL, 0.65)
+		_: return Config.COL_TILE
+
+func _plan_color(kind: String, tier: String) -> Color:
+	match tier:
+		"high": return Config.COL_GLASS
+		"mid": return Config.COL_GLASS_WARM
+		"green": return Config.COL_GREEN
+		"low":
+			if kind == "fire" or kind == "police":
+				return Config.COL_RED
+			return Config.COL_WALL
+		_: return Config.COL_WALL
+
+# ---------- MultiMesh 提交 ----------
+
+func _build_multimeshes() -> void:
+	var box_mesh: BoxMesh = BoxMesh.new()
+	box_mesh.size = Vector3.ONE
+	var cyl_mesh: CylinderMesh = CylinderMesh.new()
+	cyl_mesh.top_radius = 0.5
+	cyl_mesh.bottom_radius = 0.5
+	cyl_mesh.height = 1.0
+	cyl_mesh.radial_segments = 12
+	cyl_mesh.rings = 1
+
+	# PBR 贴图：lerp 到 instance color，低层砖墙/中高层灰泥/地标发光
+	var low_mat: StandardMaterial3D = _pbr("roof", 0.82, 0.06)
+	low_mat.albedo_texture = Assets.texture("plaster_color.jpg")
+	_commit(tier_low, "low", box_mesh, low_mat)
+	_commit(tier_mid, "mid", box_mesh, _pbr("plaster", 0.42, 0.24))
+	_commit(tier_high, "high", box_mesh, _pbr("granite", 0.32, 0.32))
+	var lm_mat: StandardMaterial3D = _pbr("granite", 0.30, 0.38)
+	lm_mat.emission_enabled = true
+	lm_mat.emission = Config.COL_LANTERN
+	# 只做轻微轮廓辉光：0.9 会让整栋地标变成纯橙黄柱子，压过玻璃体块
+	lm_mat.emission_energy_multiplier = 0.12
+	_commit(landmarks, "landmark", box_mesh, lm_mat)
+	_commit(green, "green", cyl_mesh, _mat(0.96, 0.0))
+	_commit(street_fronts, "street", box_mesh, _pbr("roof", 0.78, 0.04))
+
+func _pbr(set_name: String, roughness: float, metallic: float) -> StandardMaterial3D:
+	# duplicate() 避免修改污染 Assets 的共享缓存
+	var mat: StandardMaterial3D = Assets.pbr_material(set_name, Color.WHITE, roughness).duplicate() as StandardMaterial3D
+	mat.metallic = metallic
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+func _mat(roughness: float, metallic: float, emission: Color = Color.BLACK, energy: float = 0.0) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	# albedo 保持白色，让 MultiMesh 的 instance color 决定最终色
+	mat.albedo_color = Color.WHITE
+	mat.roughness = roughness
+	mat.metallic = metallic
+	if energy > 0.0:
+		mat.emission_enabled = true
+		mat.emission = emission
+		mat.emission_energy_multiplier = energy
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+func _commit(node: MultiMeshInstance3D, group: String, mesh: Mesh, mat: StandardMaterial3D) -> void:
+	var entries: Array = _groups[group]
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = entries.size()
+	for i in range(entries.size()):
+		var entry: Dictionary = entries[i]
+		mm.set_instance_transform(i, entry["transform"])
+		mm.set_instance_color(i, entry["color"])
+	node.multimesh = mm
+	node.material_override = mat
+
+# ---------- 分区规划图（M 键） ----------
+
+func get_plan_boxes() -> Array:
+	return _plan_boxes.duplicate(true)

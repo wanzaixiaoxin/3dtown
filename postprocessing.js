@@ -84,7 +84,9 @@ export function createPost(renderer, scene, camera, quality = 'high') {
     ssao.minDistance = 0.002;
     ssao.maxDistance = 0.12;
     ssao.output = SSAOPass.OUTPUT.Default;
-    ssao.enabled = quality === 'high';
+    // SSAO 极贵（全屏多次深度采样）。默认关闭，由 __perf.toggleSSAO(true) 显式开启；
+    // 画质档不再自动启用它，避免不知情下掉到 15fps。
+    ssao.enabled = false;
     composer.addPass(ssao);
   } catch (e) { console.warn('SSAO unavailable', e); }
 
@@ -132,7 +134,7 @@ export function createPost(renderer, scene, camera, quality = 'high') {
     },
     setQuality(q) {
       this.quality = q;
-      if (ssao) ssao.enabled = (q === 'high');
+      // SSAO 独立于画质档，保留用户通过 __perf 的选择。
       bloom.enabled = (q !== 'low');
     },
     setBloomStrength(s) { bloom.strength = s; },

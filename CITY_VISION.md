@@ -198,3 +198,52 @@
 所有参数集中在 `town.config.json` 的 `lighting` 段（`street.poolSize/poolOpacity/bulbEmissive/pointIntensity/jitter`、`headlight.beamLength/beamOpacity/poolOpacity/color`），`config.js` 已加入必需分类。修正了光斑几何体预旋转后的 scale 轴向错误（短轴须在第三分量）。`traffic.js`、`config.js` 通过 `node --check`，JSON 通过解析。
 
 **尚未完成**：`EVALUATION.md` P1 清单逐条回归、浏览器内视觉验收与帧时间测量；灯光效果需目视确认强度是否合适（可在 `lighting` 段直接调 `beamOpacity`/`poolOpacity`）。
+
+## 9. 帧率诊断与稳帧方案（2026-11-29）
+
+**目标**：当前约 15fps，目标 60fps 稳帧。15fps = 66ms/帧，60fps = 16.6ms/帧，需削减约 50ms。
+
+### 代码复核确认的高开销点
+
+| # | 开销源 | 证据 | 影响 |
+|---|---|---|---|
+| 1 | 原生 MSAA 与 FXAA 重复 | `main.js` 用 `antialias:true`，同时 composer 末尾有 FXAA Pass | 双重抗锯齿，白白多付一份 MSAA 带宽 |
+| 2 | SSAO 全屏多次采样 | `postprocessing.js` SSAOPass 在高画质默认开启 | 单 pass 可占 10–25ms，是 15fps 的头号嫌疑 |
+| 3 | 像素比 1.25（高画质） | `targetPixelRatio()` 上限 1.25 | 渲染像素数是 1.0 的 1.56 倍，且后处理每个 pass 都放大 |
+| 4 | 阴影贴图 + PCFSoft | `world.js` 1024² 阴影，`main.js` PCFSoftShadowMap | 阴影 pass 与采样开销均偏大 |
+| 5 | 后处理链 5 个全屏 Pass | Render→SSAO→Bloom→Output→Grade→FXAA | 每 pass 一次全屏读写，低分辨率设备上带宽瓶颈明显 |
+| 6 | 每帧 CPU 更新 | `updateNPCs`/`updateTraffic`/`updateWind`/`updateMist`/`updateRain` 每帧全跑 | 中等，需实测区分 CPU/GPU 瓶颈 |
+
+### 本轮已落地（第一批，低风险）
+
+| 改动 | 文件 | 效果 |
+|---|---|---|
+| 关闭原生 MSAA，仅保留 FXAA | `main.js` | 消除重复抗锯齿开销 |
+| SSAO 改为独立开关、默认关闭 | `postprocessing.js` | 移除头号嫌疑；需要时 `__perf.toggleSSAO(true)` |
+| 像素比上限下调（高 1.0 / 中 0.85 / 低 0.7） | `main.js` | 高画质渲染像素数降 36% |
+| 自适应分辨率 | `main.js` | 帧时间 >20ms 自动降像素比至 0.55，<14ms 回升，2s 滞后防抖 |
+| 诊断 HUD + `__perf` API | `main.js` / `index.html` | 显示帧时间/DC/三角面，可逐项 A/B 测试定位瓶颈 |
+
+### 诊断流程（请在浏览器控制台执行）
+
+```js
+__perf.detail(true)          // 打开详细 HUD：帧时间、draw calls、三角面
+__perf.stats()               // 快照当前统计
+__perf.toggleSSAO(false)     // 基线（现已默认关）
+__perf.toggleBloom(false)    // 关 Bloom 看帧时间变化
+__perf.toggleShadows(false)  // 关阴影看变化
+__perf.setPixelRatio(0.7)    // 直接降分辨率看变化
+__perf.adaptive(true)        // 开启自适应稳帧
+```
+
+对比各步骤的帧时间，即可判定瓶颈：关 Bloom 掉很多→后处理带宽；降像素比掉很多→GPU 填充率；都不动→CPU 更新（NPC/车流/粒子）。
+
+### 下一批（按诊断结果择机实施）
+
+1. **阴影分级**：低/中画质降阴影图到 512² 并关 PCFSoft，高画质保持 1024²。
+2. **后处理瘦身**：低画质跳过 OutputPass 之外的调色链，仅保留 Bloom+调色；Bloom 降至半分辨率。
+3. **CPU 更新节流**：`updateNPCs` 骨骼动画按距离降频（远处 10Hz），`updateWind`/`updateMist` 按帧分组轮询而非每帧全跑。
+4. **分区合批**：`optimize.js` 现按材质全局合批，改为 100×100m 分块，配合视锥剔除减少不可见几何提交。
+5. **资源侧**：FBX→GLB 减少骨骼动画解析开销；引擎依赖迁至可控 CDN。
+
+**约束**：60fps 是硬目标但依赖设备性能；建议在目标设备上先跑诊断流程，再按结果选择上述项，避免盲目牺牲视觉。

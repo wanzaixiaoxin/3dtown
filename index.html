@@ -286,6 +286,14 @@
         开启后：画面更清晰（高分辨率）、视角无延迟、去掉胶片颗粒与暗角、默认 FOV 75。适合容易晕 3D 的玩家。
       </p>
       <div class="toggle-row">
+        <span>自适应分辨率 <b style="font-weight:400;opacity:.6">稳帧</b></span>
+        <label class="switch"><input type="checkbox" id="adaptiveRes" /><span class="slider-sw"></span></label>
+      </div>
+      <div class="toggle-row">
+        <span>详细性能 HUD</span>
+        <label class="switch"><input type="checkbox" id="showDetail" /><span class="slider-sw"></span></label>
+      </div>
+      <div class="toggle-row">
         <span>显示帧率</span>
         <label class="switch"><input type="checkbox" id="showFps" checked /><span class="slider-sw"></span></label>
       </div>
@@ -321,7 +329,7 @@
       <span>视角 · <span class="mode" id="statMode">俯视</span></span>
       &nbsp;·&nbsp; <span>时辰 · <span id="statTime">正午</span></span>
       &nbsp;·&nbsp; <span>状态 · <span id="statState">驻足</span></span>
-      <div class="hint"><span id="fpsReadout">FPS <span id="statFps">–</span> · </span>高度 <span id="statY">0.0</span>m · 人物 <span id="statNpc">0</span></div>
+      <div class="hint"><span id="fpsReadout">FPS <span id="statFps">–</span> · </span><span id="perfReadout" hidden>帧 <span id="statMs">–</span>ms · DC <span id="statDC">–</span> · 面 <span id="statTri">–</span> · </span>高度 <span id="statY">0.0</span>m · 人物 <span id="statNpc">0</span></div>
     </div>
 
     <div id="builderUI">
