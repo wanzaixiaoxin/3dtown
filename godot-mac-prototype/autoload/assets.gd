@@ -15,6 +15,19 @@ const PBR_SETS: Dictionary = {
 	"wood": {"color": "wood_plank_color.jpg", "normal": "wood_plank_normal.jpg", "rough": "wood_plank_roughness.jpg"},
 	"granite": {"color": "granite_color.jpg", "normal": "granite_normal.jpg", "rough": "granite_roughness.jpg"},
 	"stone": {"color": "stone_paving_color.jpg", "normal": "stone_paving_normal.jpg", "rough": "stone_paving_roughness.jpg"},
+	# 10 套 Poly Haven CC0 贴图（web 版 free_resources，本轮补齐）
+	"cobblestone":   {"color": "cobblestone_02_color.jpg", "normal": "cobblestone_02_normal.jpg", "rough": "cobblestone_02_roughness.jpg"},
+	"brick_pavement":{"color": "brick_pavement_03_color.jpg", "normal": "brick_pavement_03_normal.jpg", "rough": "brick_pavement_03_roughness.jpg"},
+	"pebbles":       {"color": "clean_pebbles_color.jpg", "normal": "clean_pebbles_normal.jpg", "rough": "clean_pebbles_roughness.jpg"},
+	"grey_roof":     {"color": "grey_roof_tiles_color.jpg", "normal": "grey_roof_tiles_normal.jpg", "rough": "grey_roof_tiles_roughness.jpg"},
+	"clay_roof":     {"color": "clay_roof_tiles_02_color.jpg", "normal": "clay_roof_tiles_02_normal.jpg", "rough": "clay_roof_tiles_02_roughness.jpg"},
+	"beige_wall":    {"color": "beige_wall_001_color.jpg", "normal": "beige_wall_001_normal.jpg", "rough": "beige_wall_001_roughness.jpg"},
+	"cedar_planks":  {"color": "japanese_cedar_planks_color.jpg", "normal": "japanese_cedar_planks_normal.jpg", "rough": "japanese_cedar_planks_roughness.jpg"},
+	"cedar_bark":    {"color": "chinese_cedar_bark_color.jpg", "normal": "chinese_cedar_bark_normal.jpg", "rough": "chinese_cedar_bark_roughness.jpg"},
+	"mossy_brick":   {"color": "brick_moss_001_color.jpg", "normal": "brick_moss_001_normal.jpg", "rough": "brick_moss_001_roughness.jpg"},
+	"granite_tile":  {"color": "granite_tile_02_color.jpg", "normal": "granite_tile_02_normal.jpg", "rough": "granite_tile_02_roughness.jpg"},
+	# web 版 materials.js 的程序化草地（grassTexture(60)）
+	"grass": {"color": "grass_card.png"},
 }
 
 # 4 时辰 HDRI（网页版 textures.js 口径）
@@ -23,6 +36,10 @@ const HDRI_SETS: Dictionary = {
 	"noon": "kloppenheim_06_puresky.hdr",
 	"afternoon": "sunset_jhbcentral.hdr",
 	"night": "dikhololo_night.hdr",
+	"dawn": "aarfontein_dawn_2_1k.hdr",
+	"courtyard_night": "courtyard_night_1k.hdr",
+	"dusk": "qwantani_dusk_2_puresky_1k.hdr",
+	"twilight": "twilight_sunset_1k.hdr",
 }
 
 # GLB 原生规格：探针实测 [高度 m, 网格包围盒中心 y（原点在底部时 cy≈h/2）]
@@ -113,9 +130,9 @@ func pbr_material(set_name: String, tint: Color = Color.WHITE, roughness: float 
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	if PBR_SETS.has(set_name):
 		var s: Dictionary = PBR_SETS[set_name]
-		var albedo: Texture2D = texture(str(s["color"]))
-		var normal: Texture2D = texture(str(s["normal"]))
-		var rough: Texture2D = texture(str(s["rough"]))
+		var albedo: Texture2D = texture(str(s.get("color", "")))
+		var normal: Texture2D = texture(str(s.get("normal", "")))
+		var rough: Texture2D = texture(str(s.get("rough", "")))
 		if albedo != null:
 			mat.albedo_texture = albedo
 		if normal != null:
@@ -215,6 +232,18 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D, set_
 					enhanced = _enhanced_cache[ck] as Material
 				else:
 					var sm: StandardMaterial3D = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+					# web 版 paintUntexturedBuildings：无贴图白模按用途上真实墙面/木纹
+					if set_name == "plaster":
+						var wall_tex: Texture2D = texture("beige_wall_001_color.jpg")
+						if wall_tex != null:
+							sm.albedo_texture = wall_tex
+							sm.albedo_color = Color.WHITE
+					elif set_name == "wood":
+						var plank_tex: Texture2D = texture("wood_plank_color.jpg")
+						if plank_tex != null:
+							sm.albedo_texture = plank_tex
+							# 杉木板偏亮橙；改用 web 版主木纹并压暗去糖果感（applyTint 同口径）
+							sm.albedo_color = Color(0.70, 0.66, 0.60, 1.0)
 					if normal_tex != null:
 						sm.normal_enabled = true
 						sm.normal_texture = normal_tex

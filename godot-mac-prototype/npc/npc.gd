@@ -94,7 +94,9 @@ func _build_real_npcs() -> void:
 		node.name = "RealHuman_%d" % i
 		var s: float = target_h / maxf(Assets.native_height(file), 0.001)
 		var off: float = (Assets.native_center_y(file) - Assets.native_height(file) * 0.5) * s
-		_human_nodes[i] = {"node": node, "file": file, "offset": off}
+		var ap: AnimationPlayer = node.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_human_nodes[i] = {"node": node, "file": file, "offset": off, "anim": ap}
+		_play_cached_anim(ap, false)
 
 	for idx in range(_critters.size()):
 		var c: Dictionary = _critters[idx]
@@ -113,8 +115,36 @@ func _build_real_npcs() -> void:
 		anode.name = "RealAnimal_%d" % idx
 		var ascale: float = ah / maxf(Assets.native_height(afile), 0.001)
 		var aoff: float = (Assets.native_center_y(afile) - Assets.native_height(afile) * 0.5) * ascale
-		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff}
+		var aap: AnimationPlayer = anode.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap}
+		_play_cached_anim(aap, false)
 	print("NPC real_humans=", _human_nodes.size(), " real_animals=", _critter_nodes.size())
+
+
+# GLB 自带 Idle/Walk/Run 动画（FBX 转换保留）；按移动状态切换，避免 T-pose 僵尸感
+func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
+	if ap == null:
+		return
+	var list: PackedStringArray = ap.get_animation_list()
+	if list.is_empty():
+		return
+	var idle: String = ""
+	var walk: String = ""
+	for a in list:
+		var low: String = a.to_lower()
+		if low.contains("death"):
+			continue
+		if low.contains("idle") and idle.is_empty():
+			idle = a
+		if (low.contains("walk") or low.contains("run")) and walk.is_empty():
+			walk = a
+	var target: String = walk if (moving and not walk.is_empty()) else idle
+	if target.is_empty():
+		target = list[0]
+	# 只在目标动画变化时播放：若用 is_playing 做条件，非循环动画结束后每帧重播，
+	# 会把骨骼永久钉在第 0 帧（T-pose）
+	if ap.current_animation != target:
+		ap.play(target)
 
 
 func _sync_real_human(h: Dictionary, info: Dictionary) -> void:
@@ -125,6 +155,7 @@ func _sync_real_human(h: Dictionary, info: Dictionary) -> void:
 		node.visible = false
 		return
 	node.visible = true
+	_play_cached_anim(info.get("anim") as AnimationPlayer, bool(h["moving"]))
 	var pos: Vector2 = h["pos"]
 	var yaw: float = float(h["yaw"])
 	var s: float = float(h["scale"])
@@ -142,6 +173,7 @@ func _sync_real_critter(c: Dictionary, info: Dictionary, idx: int) -> void:
 	var node: Node3D = info["node"] as Node3D
 	if node == null:
 		return
+	_play_cached_anim(info.get("anim") as AnimationPlayer, bool(c["moving"]))
 	var pos: Vector2 = c["pos"]
 	var bob: float = 0.0
 	if bool(c["moving"]):

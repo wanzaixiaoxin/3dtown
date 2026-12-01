@@ -285,4 +285,31 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 | 第一人称真实窗口目视 | 未做 | 需用户双击 `Town.app` 在窗口内确认鼠标捕获与旋转 |
 | 37 个 GLB 中剩余 10 个 | 未接入 | 已转换待用，当前 27 个被实际加载 |
 
+---
+
+## 10. 布局 / 地面 / 树木 / 建筑材质纠偏
+
+用户反馈：`房屋建设布局，地面材质，树木质感，建筑材质都不对`。本轮以 web 版为唯一验收基准逐项对齐，不做主观发挥。
+
+### 10.1 根因与修复
+
+| 反馈项 | 根因（已核验） | 修复 |
+|---|---|---|
+| 房屋布局 | web 版 `CITY_ZONES` 是原始格坐标 `×3.125` 的内环 4×4 功能分区 + 外环带状设施；Godot 用 `gx×78`，中心错位 28–72m，且完全缺 `BLOCK_CENTERS` 街坊填充 | `config.gd` 换成 19 个 web 版坐标分区；`city.gd` 加 6×6 街坊填充（本轮生成 13 块）、`parking` 专用建造、小街区按 18m 缩放体块 |
+| 地面材质 | web 版 `grassTexture(60)`、`roadStone=stone_paving repeat18`、`cobble repeat4`、`wallStone=brick repeat14`；Godot 是 granite repeat32 + stone repeat8 的灰色地 | 生成 `grass_card.png`，补齐 30 张 Poly Haven 贴图，按 web 版键与 repeat 值重设 5 类地面材质 |
+| 树木质感 | web 版是 `树皮树干 + 3 分枝 + 5 簇 alpha 叶片交叉卡片 + 风摆`；Godot 是彩色球柱树 | 程序化生成 5 张叶片/花/柳条 alpha 贴图；实现 `_crossed_card_mesh()` 与 4 组叶色 MultiMesh（428 树 / 2140 叶片簇 / 6 DC）；树干用 `chinese_cedar_bark`，显式写 `instance_color=WHITE` 修复默认透明黑导致的乘黑 |
+| 建筑材质 | `city.gd` 把 `roof` 的 normal/rough 与 `plaster_color` 的 albedo 混搭；GLB 白模无 albedo 贴图，整片纯白 | 按 web 版 `materials.js` 重设 plaster/granite repeat2；GLB 按用途补 `beige_wall` / `wood_plank` 贴图并压暗去糖果感；门店从亮橙杉木改深棕主木纹 |
+
+附带修复：人物/动物 GLB 自带 44/6 条骨骼动画（Idle/Walk/Run），接入按移动状态切换；此前用 `is_playing` 做重播条件会把骨骼钉在第 0 帧（T-pose），已改为仅目标动画变化时 `play()`。
+
+### 10.2 验收
+
+引擎导入零错误、主场景 120 帧零错误、冻结 22/22=100%、导出包 120 帧零错误。昼夜三机位引擎内截图目视：草地/石板路分区清晰、功能街坊成网格、树冠可辨为绿色团块、老宅蓝灰瓦顶与米色墙面分离、店面不再刺眼橙色。
+
+基准（2560×1440，`--no-vsync`，360 帧）：`DC=300`、`frame_ms=15.86`、`primitives=517792`、`occupied=1637`、`reserved=872`。15.86ms 仍在 60fps 的 16.67ms 预算内。导出 `build/Town.app` 234MB Universal（x86_64+arm64）。
+
+### 10.3 未闭合
+
+人物近景骨骼动画的最终观感仍需窗口内目视；Q3 Developer ID 签名公证未闭合；37 个 GLB 中剩余 10 个未接入。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

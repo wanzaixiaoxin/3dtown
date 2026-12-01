@@ -60,26 +60,30 @@ const SKYLINE_LANDMARK_MAX: float = 180.0
 # kind: office/apartment/park/community/school/workshop/villas/police/fire/stadium/
 #       factory/logistics/farm/prison/station/parking/market/infill/gate
 # tier: low/mid/high/landmark/green
+# 与 web 版 districts.js CITY_ZONES 对齐：原始格坐标 ×3.125，内环 4×4 功能分区
+# + 外环带状设施。旧 gx×78 网格使分区中心错位 28~72m，是「布局不对」的根因。
+const ZONE_SCALE: float = 3.125
+const BLOCK_CENTERS: Array[float] = [-220.0, -150.0, -50.0, 50.0, 150.0, 220.0]
 const DISTRICTS: Array = [
-	{"key":"office_n",  "gx":-1,"gz":-1,"kind":"office",     "tier":"high"},
-	{"key":"office_e",  "gx": 1,"gz":-1,"kind":"office",     "tier":"high"},
-	{"key":"office_w",  "gx":-1,"gz": 1,"kind":"office",     "tier":"high"},
-	{"key":"office_s",  "gx": 1,"gz": 1,"kind":"office",     "tier":"high"},
-	{"key":"apt_n",     "gx": 0,"gz":-1,"kind":"apartment",  "tier":"mid"},
-	{"key":"apt_s",     "gx": 0,"gz": 1,"kind":"apartment",  "tier":"mid"},
-	{"key":"park_w",    "gx":-2,"gz": 0,"kind":"park",       "tier":"green"},
-	{"key":"park_e",    "gx": 2,"gz": 0,"kind":"park",       "tier":"green"},
-	{"key":"community", "gx":-1,"gz": 0,"kind":"community",  "tier":"low"},
-	{"key":"school",    "gx": 1,"gz": 0,"kind":"school",     "tier":"low"},
-	{"key":"workshop",  "gx":-2,"gz":-1,"kind":"workshop",   "tier":"low"},
-	{"key":"villas",    "gx": 2,"gz": 1,"kind":"villas",     "tier":"low"},
-	{"key":"police",    "gx":-2,"gz": 1,"kind":"police",     "tier":"low"},
-	{"key":"fire",      "gx": 2,"gz":-1,"kind":"fire",       "tier":"low"},
-	{"key":"stadium",   "gx": 0,"gz":-2,"kind":"stadium",    "tier":"mid"},
-	{"key":"factory",   "gx":-1,"gz":-2,"kind":"factory",    "tier":"low"},
-	{"key":"logistics", "gx": 1,"gz":-2,"kind":"logistics",  "tier":"low"},
-	{"key":"farm",      "gx":-2,"gz": 2,"kind":"farm",       "tier":"green"},
-	{"key":"station",   "gx": 2,"gz":-2,"kind":"station",    "tier":"mid"},
+	{"key":"office",      "x":150.0, "z":-150.0, "w":78.0,"d":78.0, "kind":"office",     "tier":"high"},
+	{"key":"apartment",   "x":150.0, "z":-50.0,  "w":78.0,"d":78.0, "kind":"apartment",  "tier":"mid"},
+	{"key":"park_n",      "x":50.0,  "z":-150.0, "w":78.0,"d":78.0, "kind":"park",       "tier":"green"},
+	{"key":"community_n", "x":-50.0, "z":-150.0, "w":78.0,"d":78.0, "kind":"community",  "tier":"low"},
+	{"key":"school",      "x":-150.0,"z":-150.0, "w":78.0,"d":78.0, "kind":"school",     "tier":"low"},
+	{"key":"workshop",    "x":-150.0,"z":-50.0,  "w":78.0,"d":78.0, "kind":"workshop",   "tier":"low"},
+	{"key":"villas",      "x":-150.0,"z":50.0,   "w":78.0,"d":78.0, "kind":"villas",     "tier":"low"},
+	{"key":"police",      "x":150.0, "z":50.0,   "w":78.0,"d":78.0, "kind":"police",     "tier":"low"},
+	{"key":"fire",        "x":50.0,  "z":150.0,  "w":78.0,"d":78.0, "kind":"fire",       "tier":"low"},
+	{"key":"community_s", "x":150.0, "z":150.0,  "w":78.0,"d":78.0, "kind":"community",  "tier":"low","variant":1},
+	{"key":"stadium",     "x":-50.0, "z":150.0,  "w":78.0,"d":78.0, "kind":"stadium",    "tier":"mid"},
+	{"key":"park_s",      "x":-150.0,"z":150.0,  "w":78.0,"d":78.0, "kind":"park",       "tier":"green"},
+	{"key":"factory",     "x":219.0, "z":-150.0, "w":26.0,"d":78.0, "kind":"factory",    "tier":"low"},
+	{"key":"logistics",   "x":219.0, "z":-219.0, "w":26.0,"d":26.0, "kind":"logistics",  "tier":"low"},
+	{"key":"farm_e",      "x":219.0, "z":50.0,   "w":26.0,"d":78.0, "kind":"farm",       "tier":"green"},
+	{"key":"farm_w",      "x":-219.0,"z":50.0,   "w":26.0,"d":78.0, "kind":"farm",       "tier":"green"},
+	{"key":"prison",      "x":-219.0,"z":-219.0, "w":26.0,"d":26.0, "kind":"prison",     "tier":"low"},
+	{"key":"station",     "x":-50.0, "z":-219.0, "w":78.0,"d":26.0, "kind":"station",    "tier":"mid"},
+	{"key":"parking",     "x":-50.0, "z":219.0,  "w":78.0,"d":26.0, "kind":"parking",    "tier":"low"},
 ]
 
 # 核心天际线锚点：地标与两栋高层，避开古镇中轴视线

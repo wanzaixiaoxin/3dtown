@@ -18,3 +18,15 @@ script = ExtResource("1_scn")
 [node name="Boats" type="MultiMeshInstance3D" parent="."]
 
 [node name="RealProps" type="Node3D" parent="."]
+
+[node name="TreeTrunks" type="MultiMeshInstance3D" parent="."]
+
+[node name="TreeBranches" type="MultiMeshInstance3D" parent="."]
+
+[node name="LeafGreen" type="MultiMeshInstance3D" parent="."]
+
+[node name="LeafDark" type="MultiMeshInstance3D" parent="."]
+
+[node name="LeafAutumn" type="MultiMeshInstance3D" parent="."]
+
+[node name="LeafBlossom" type="MultiMeshInstance3D" parent="."]

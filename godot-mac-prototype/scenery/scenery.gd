@@ -9,6 +9,12 @@ extends Node3D
 @onready var foliage: MultiMeshInstance3D = $Foliage
 @onready var boats: MultiMeshInstance3D = $Boats
 @onready var real_props: Node3D = $RealProps
+@onready var tree_trunks: MultiMeshInstance3D = $TreeTrunks
+@onready var tree_branches: MultiMeshInstance3D = $TreeBranches
+@onready var leaf_green: MultiMeshInstance3D = $LeafGreen
+@onready var leaf_dark: MultiMeshInstance3D = $LeafDark
+@onready var leaf_autumn: MultiMeshInstance3D = $LeafAutumn
+@onready var leaf_blossom: MultiMeshInstance3D = $LeafBlossom
 
 # 真实 GLB 园林小品：模型 + 目标高度 + 期望坐标
 const REAL_PROPS: Array = [
@@ -69,6 +75,7 @@ func _ready() -> void:
 	_build_foliage(rng)
 	_build_boats()
 	_build_real_props()
+	_build_trees_card(rng)
 	GameState.time_changed.connect(_on_time_changed)
 
 # ---------------------------------------------------------------------------
@@ -178,14 +185,7 @@ func _build_water() -> void:
 func _build_cylinders(rng: RandomNumberGenerator) -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
-	for site in _tree_sites:
-		var h: float = float(site["h"])
-		txs.append(Transform3D(
-			Basis().scaled(Vector3(0.24, h, 0.24)),
-			Vector3(float(site["x"]), h * 0.5, float(site["z"])),
-		))
-		cols.append(Config.COL_WOOD)
-
+	# 树干已由 _build_trees_card 的树皮 MultiMesh 承担，这里只留亭台与荷叶
 	var px: float = PAVILION_X
 	var pz: float = PAVILION_Z
 	txs.append(Transform3D(Basis().scaled(Vector3(3.8, 0.5, 3.8)), Vector3(px, 0.25, pz)))
@@ -232,17 +232,7 @@ func _build_roofs() -> void:
 		Vector3(px, 8.65, pz),
 	))
 	cols.append(Config.COL_TILE)
-	# 针叶树：球锥组合
-	for site in _tree_sites:
-		if int(site["k"]) != 2:
-			continue
-		var h: float = float(site["h"])
-		var c: float = float(site["c"])
-		txs.append(Transform3D(
-			Basis().scaled(Vector3(c, h * 0.9, c)),
-			Vector3(float(site["x"]), h * 1.35, float(site["z"])),
-		))
-		cols.append(Color(0.13, 0.28, 0.18, 1.0))
+	# 树冠已由交叉叶片卡片承担（见 _build_trees_card），这里只保留六角亭双层顶
 	_apply_mm(roofs, _cylinder_mesh(6, 0.05, 1.0), _mat(0.86, 0.02), txs, cols)
 
 # ---------------------------------------------------------------------------
@@ -305,25 +295,7 @@ func _build_boxes(_rng: RandomNumberGenerator) -> void:
 func _build_foliage(rng: RandomNumberGenerator) -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
-	# 树冠
-	for site in _tree_sites:
-		var x: float = float(site["x"])
-		var z: float = float(site["z"])
-		var h: float = float(site["h"])
-		var c: float = float(site["c"])
-		var k: int = int(site["k"])
-		var col: Color = TREE_COLORS[k]
-		txs.append(Transform3D(
-			Basis().scaled(Vector3(c, c * 0.82, c)), Vector3(x, h + c * 0.35, z)))
-		cols.append(col)
-		if k != 2:
-			var ox: float = rng.randf_range(-0.5, 0.5) * c
-			var oz: float = rng.randf_range(-0.5, 0.5) * c
-			txs.append(Transform3D(
-				Basis().scaled(Vector3(c * 0.68, c * 0.6, c * 0.68)),
-				Vector3(x + ox, h + c * 0.95, z + oz)))
-			cols.append(col.lightened(rng.randf_range(0.0, 0.08)))
-
+	# 树冠已由 alpha 叶片卡片承担，这里只保留假山 / 花坛 / 荷花 / 宝顶
 	# 假山：2 簇不规则石块 + 主峰
 	for center in [Vector2(-27.0, 18.0), Vector2(-8.0, 24.0)]:
 		for _i in range(15):
@@ -375,6 +347,141 @@ func _build_foliage(rng: RandomNumberGenerator) -> void:
 	cols.append(Color(0.85, 0.72, 0.40, 1.0))
 
 	_apply_mm(foliage, _sphere_mesh(8, 5), _mat(0.92, 0.02), txs, cols)
+
+# ---------------------------------------------------------------------------
+# 真实质感树木：树皮树干 + 3 分枝 + alpha 叶片交叉卡片（web 版 scenery.js 口径）
+# 4 组叶色 MultiMesh + 树干 + 分枝 = 6 DC，替代原球柱树/彩色球
+# ---------------------------------------------------------------------------
+const LEAF_CLUSTERS: Array = [
+	[0.0, 0.90, 0.0, 1.10],
+	[0.85, 1.35, 0.30, 0.90],
+	[-0.85, 1.30, -0.25, 0.88],
+	[0.15, 1.95, -0.35, 0.80],
+	[-0.35, 0.55, 0.75, 0.75],
+]
+
+func _new_mm(mesh: Mesh, count: int) -> MultiMesh:
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	return mm
+
+# 两片正交 quad，底部锚定 y=0，UV 下=1 上=0（叶贴图由底部生长）
+func _crossed_card_mesh(w: float, h: float) -> ArrayMesh:
+	var verts: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var inds: PackedInt32Array = PackedInt32Array()
+	for rot in [0.0, PI * 0.5]:
+		var ca: float = cos(rot)
+		var sa: float = sin(rot)
+		var base: int = verts.size()
+		var corners: Array[Vector3] = [
+			Vector3(-w * 0.5, 0.0, 0.0), Vector3(w * 0.5, 0.0, 0.0),
+			Vector3(w * 0.5, h, 0.0), Vector3(-w * 0.5, h, 0.0),
+		]
+		for c in corners:
+			verts.append(Vector3(c.x * ca - c.z * sa, c.y, c.x * sa + c.z * ca))
+		uvs.append(Vector2(0, 1)); uvs.append(Vector2(1, 1))
+		uvs.append(Vector2(1, 0)); uvs.append(Vector2(0, 0))
+		inds.append(base); inds.append(base + 2); inds.append(base + 1)
+		inds.append(base); inds.append(base + 3); inds.append(base + 2)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = inds
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+func _leaf_material(file: String) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = Assets.texture(file)
+	# Godot 4.7 用 transparency + TRANSPARENCY_ALPHA_SCISSOR（无 alpha_mode 属性）
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.36
+	mat.roughness = 0.95
+	mat.double_sided = true
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+func _build_trees_card(rng: RandomNumberGenerator) -> void:
+	if tree_trunks == null or _tree_sites.is_empty():
+		return
+	var count: int = _tree_sites.size()
+	var bark_mat: StandardMaterial3D = Assets.pbr_material("cedar_bark", Color.WHITE, 0.95).duplicate() as StandardMaterial3D
+	bark_mat.vertex_color_use_as_albedo = true
+	bark_mat.vertex_color_is_srgb = true
+	bark_mat.uv1_scale = Vector3(1.0, 2.0, 1.0)
+	var trunk_mesh: CylinderMesh = CylinderMesh.new()
+	trunk_mesh.top_radius = 0.16
+	trunk_mesh.bottom_radius = 0.32
+	trunk_mesh.height = 1.0
+	trunk_mesh.radial_segments = 8
+	trunk_mesh.rings = 1
+	var trunk_mm: MultiMesh = _new_mm(trunk_mesh, count)
+	tree_trunks.multimesh = trunk_mm
+	tree_trunks.material_override = bark_mat
+	var branch_mm: MultiMesh = _new_mm(trunk_mesh, count * 3)
+	tree_branches.multimesh = branch_mm
+	tree_branches.material_override = bark_mat
+
+	var leaf_nodes: Array[MultiMeshInstance3D] = [leaf_green, leaf_dark, leaf_autumn, leaf_blossom]
+	var leaf_files: Array[String] = ["leaf_green.png", "leaf_dark.png", "leaf_autumn.png", "blossom.png"]
+	var leaf_counts: Array[int] = [0, 0, 0, 0]
+	for site in _tree_sites:
+		leaf_counts[_leaf_group(int(site["k"]))] += LEAF_CLUSTERS.size()
+	# 放大到 4.2×3.4：原 2.9×2.4 在 520m 城市中缩成小点，看不出树形
+	var card_mesh: ArrayMesh = _crossed_card_mesh(4.2, 3.4)
+	var leaf_mms: Array[MultiMesh] = []
+	for g in range(4):
+		var mm: MultiMesh = _new_mm(card_mesh, maxi(leaf_counts[g], 1))
+		leaf_mms.append(mm)
+		leaf_nodes[g].multimesh = mm
+		leaf_nodes[g].material_override = _leaf_material(leaf_files[g])
+
+	var cursors: Array[int] = [0, 0, 0, 0]
+	for i in range(count):
+		var site: Dictionary = _tree_sites[i]
+		var x: float = float(site["x"])
+		var z: float = float(site["z"])
+		var h: float = float(site["h"])
+		var s: float = h / 5.2
+		var trunk_h: float = 2.8 * s
+		trunk_mm.set_instance_transform(i, Transform3D(
+			Basis().scaled(Vector3(s, trunk_h, s)), Vector3(x, trunk_h * 0.5, z)))
+		trunk_mm.set_instance_color(i, Color.WHITE)
+		for b in range(3):
+			var a: float = TAU * float(b) / 3.0 + float(i) * 0.37
+			var basis: Basis = Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, 0.72)
+			branch_mm.set_instance_transform(i * 3 + b, Transform3D(
+				basis.scaled(Vector3(s, 1.5 * s, s)),
+				Vector3(x + cos(a) * 0.45 * s, trunk_h * 0.82, z + sin(a) * 0.45 * s)))
+			branch_mm.set_instance_color(i * 3 + b, Color.WHITE)
+		var gi: int = _leaf_group(int(site["k"]))
+		for c in range(LEAF_CLUSTERS.size()):
+			var cl: Array = LEAF_CLUSTERS[c]
+			var cs: float = float(cl[3]) * s
+			leaf_mms[gi].set_instance_transform(cursors[gi], Transform3D(
+				Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(cs, cs, cs)),
+				Vector3(x + float(cl[0]) * s, trunk_h + float(cl[1]) * s, z + float(cl[2]) * s)))
+			# 必须显式写白：MultiMesh instance color 默认透明黑会把贴图乘黑/裁掉
+			leaf_mms[gi].set_instance_color(cursors[gi], Color.WHITE)
+			cursors[gi] += 1
+	for g in range(4):
+		for i in range(cursors[g], leaf_mms[g].instance_count):
+			leaf_mms[g].set_instance_transform(i, Transform3D(
+				Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), Vector3(0.0, -1000.0, 0.0)))
+	print("SCENERY card_trees=", count, " leaf_instances=", cursors)
+
+func _leaf_group(k: int) -> int:
+	if k == 2: return 1
+	if k == 3: return 2
+	if k == 4: return 3
+	return 0
 
 # ---------------------------------------------------------------------------
 # 乌篷船：小盒体组合，_process 中更新 instance transform 做轻微浮动

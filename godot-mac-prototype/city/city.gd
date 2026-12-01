@@ -58,7 +58,7 @@ func _build_real_ancient_houses() -> void:
 				# ANCIENT_HOUSES 前 12 项为老宅/商铺，后项为现代楼；这里只取老宅
 				var file: String = Assets.ANCIENT_HOUSES[rng.randi_range(0, 11)]
 				var node: Node3D = Assets.instance_model(file, real_buildings,
-					Vector3(x, Config.GROUND_Y, z), rng.randf_range(0.0, TAU), h, "roof")
+					Vector3(x, Config.GROUND_Y, z), rng.randf_range(0.0, TAU), h, "plaster")
 				if node == null:
 					continue
 				node.name = "AncientHouse_%d" % placed
@@ -70,60 +70,86 @@ func _build_real_ancient_houses() -> void:
 
 func _generate_districts() -> void:
 	for index in range(Config.DISTRICTS.size()):
-		var district: Dictionary = Config.DISTRICTS[index]
-		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-		rng.seed = Config.CITY_SEED + index
-		var center: Vector3 = Vector3(
-			float(district["gx"]) * Config.DISTRICT_SIZE,
-			0.0,
-			float(district["gz"]) * Config.DISTRICT_SIZE,
-		)
-		var kind: String = district["kind"]
-		var tier: String = district["tier"]
-		# 占位检查：分区中心若压在道路/广场/步行街上，跳过立体建筑只留规划框
-		# 占位框必须落在街区内：原 0.42 半宽(65m)横跨 x=100/z=100 道路，
-		# 导致 19 个分区全部 is_free=false 退化为规划框，现代高楼整片消失。
-		var half_span: float = Config.DISTRICT_SIZE * 0.26
-		var district_size: Vector3 = Vector3(half_span * 2.0, 2.0, half_span * 2.0)
-		var district_box: AABB = AABB(
-			center + Vector3(-half_span, Config.GROUND_Y, -half_span), district_size)
-		if not Placement.is_free(district_box):
-			# 二次机会：在附近街区找空位，而不是直接放弃整片城区
-			var spot: Vector3 = Placement.find_nearest_free(center, district_size)
-			if spot.y >= -900.0:
-				center = spot
-				district_box = AABB(
-					center + Vector3(-half_span, Config.GROUND_Y, -half_span), district_size)
-			if not Placement.is_free(district_box):
-				_plan_boxes.append({
-					"center": center + Vector3(0.0, 4.0, 0.0),
-					"size": Vector3(Config.DISTRICT_SIZE * 0.86, 8.0, Config.DISTRICT_SIZE * 0.86),
-					"color": _plan_color(kind, tier),
-				})
+		_generate_one_district(Config.DISTRICTS[index], index)
+	# web 版 districts.js 的街坊填充：未被功能分区占用的内环街坊布置通用居住街坊
+	_generate_infill_districts()
+
+# 与 web 版 BLOCK_CENTERS 6×6 网格一致；中心 4 格留广场/池塘，外环奇数位留白
+func _generate_infill_districts() -> void:
+	var infill_index: int = 0
+	for x in Config.BLOCK_CENTERS:
+		for z in Config.BLOCK_CENTERS:
+			if absf(x) < 75.0 and absf(z) < 75.0:
 				continue
-		Placement.register("district_%s" % str(district["key"]), district_box)
-		match kind:
-			"office": _build_office(rng, center, tier)
-			"apartment": _build_apartment(rng, center, tier)
-			"park": _build_park(rng, center)
-			"community": _build_community(rng, center)
-			"school": _build_school(rng, center)
-			"workshop": _build_workshop(rng, center)
-			"villas": _build_villas(rng, center)
-			"police": _build_police(rng, center)
-			"fire": _build_fire(rng, center)
-			"stadium": _build_stadium(rng, center)
-			"factory": _build_factory(rng, center)
-			"logistics": _build_logistics(rng, center)
-			"farm": _build_farm(rng, center)
-			"prison": _build_prison(rng, center)
-			"station": _build_station(rng, center)
-			_: _build_generic(rng, center, tier)
-		_plan_boxes.append({
-			"center": center + Vector3(0.0, 4.0, 0.0),
-			"size": Vector3(Config.DISTRICT_SIZE * 0.86, 8.0, Config.DISTRICT_SIZE * 0.86),
-			"color": _plan_color(kind, tier),
-		})
+			var taken: bool = false
+			for d in Config.DISTRICTS:
+				if Vector2(float(d["x"]) - x, float(d["z"]) - z).length() < 12.0:
+					taken = true
+					break
+			if taken:
+				continue
+			if absf(x) > 180.0 and absf(z) < 180.0 and infill_index % 2 == 1:
+				infill_index += 1
+				continue
+			var s: float = 18.0 if (absf(x) > 180.0 or absf(z) > 180.0) else 78.0
+			_generate_one_district({
+				"key": "infill_%d" % infill_index, "x": x, "z": z, "w": s, "d": s,
+				"kind": "infill", "tier": "low", "variant": infill_index,
+			}, 1000 + infill_index)
+			infill_index += 1
+	print("CITY infill_blocks=", infill_index)
+
+func _generate_one_district(district: Dictionary, index: int) -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + index
+	var center: Vector3 = Vector3(float(district["x"]), 0.0, float(district["z"]))
+	var kind: String = str(district["kind"])
+	var tier: String = str(district["tier"])
+	var zone_w: float = float(district.get("w", Config.DISTRICT_SIZE))
+	var zone_d: float = float(district.get("d", Config.DISTRICT_SIZE))
+	# 占位框取分区尺寸的 0.62，避免横跨相邻道路（web 版街坊尺寸 78，道路间距 100）
+	var half_x: float = zone_w * 0.31
+	var half_z: float = zone_d * 0.31
+	var district_size: Vector3 = Vector3(half_x * 2.0, 2.0, half_z * 2.0)
+	var district_box: AABB = AABB(
+		center + Vector3(-half_x, Config.GROUND_Y, -half_z), district_size)
+	if not Placement.is_free(district_box):
+		var spot: Vector3 = Placement.find_nearest_free(center, district_size)
+		if spot.y >= -900.0:
+			center = spot
+			district_box = AABB(
+				center + Vector3(-half_x, Config.GROUND_Y, -half_z), district_size)
+		if not Placement.is_free(district_box):
+			_plan_boxes.append({
+				"center": center + Vector3(0.0, 4.0, 0.0),
+				"size": Vector3(zone_w * 0.86, 8.0, zone_d * 0.86),
+				"color": _plan_color(kind, tier),
+			})
+			return
+	Placement.register("district_%s" % str(district["key"]), district_box)
+	match kind:
+		"office": _build_office(rng, center, tier)
+		"apartment": _build_apartment(rng, center, tier)
+		"park": _build_park(rng, center)
+		"community": _build_community(rng, center)
+		"school": _build_school(rng, center)
+		"workshop": _build_workshop(rng, center)
+		"villas": _build_villas(rng, center)
+		"police": _build_police(rng, center)
+		"fire": _build_fire(rng, center)
+		"stadium": _build_stadium(rng, center)
+		"factory": _build_factory(rng, center)
+		"logistics": _build_logistics(rng, center)
+		"farm": _build_farm(rng, center)
+		"prison": _build_prison(rng, center)
+		"station": _build_station(rng, center)
+		"parking": _build_parking(rng, center)
+		_: _build_generic(rng, center, tier, zone_w, zone_d)
+	_plan_boxes.append({
+		"center": center + Vector3(0.0, 4.0, 0.0),
+		"size": Vector3(zone_w * 0.86, 8.0, zone_d * 0.86),
+		"color": _plan_color(kind, tier),
+	})
 
 func _generate_landmarks() -> void:
 	for index in range(Config.LANDMARKS.size()):
@@ -303,12 +329,24 @@ func _build_station(rng: RandomNumberGenerator, c: Vector3) -> void:
 	_box("mid", c.x - 20.0, 22.0, c.z - 12.0, 6.0, 44.0, 6.0, Config.COL_WALL)
 	_box("mid", c.x - 20.0, 30.0, c.z - 8.8, 3.0, 3.0, 0.5, Config.COL_LANTERN)
 
-func _build_generic(rng: RandomNumberGenerator, c: Vector3, tier: String) -> void:
+func _build_generic(rng: RandomNumberGenerator, c: Vector3, tier: String,
+		zone_w: float = 78.0, zone_d: float = 78.0) -> void:
+	# 外环街坊只有 18m，按分区尺寸缩放体块，避免小街区塞进 14m 大方盒
+	var sx: float = clampf(zone_w / 78.0, 0.22, 1.0)
+	var sz: float = clampf(zone_d / 78.0, 0.22, 1.0)
+	var bw: float = 14.0 * minf(sx, sz)
 	for i in range(4):
-		var ox: float = (float(i % 2) - 0.5) * 24.0
-		var oz: float = (float(i / 2) - 0.5) * 24.0
+		var ox: float = (float(i % 2) - 0.5) * 24.0 * sx
+		var oz: float = (float(i / 2) - 0.5) * 24.0 * sz
 		var h: float = _height(rng, tier)
-		_box(tier, c.x + ox, h * 0.5, c.z + oz, 14.0, h, 14.0, _low_color(rng))
+		_box(tier, c.x + ox, h * 0.5, c.z + oz, bw, h, bw, _low_color(rng))
+
+# 公共停车场：地坪 + 白色车位线（web 版 parking 分区）
+func _build_parking(rng: RandomNumberGenerator, c: Vector3) -> void:
+	_add("street", c.x, 0.06, c.z, 72.0, 0.12, 22.0, Config.COL_ROAD)
+	for i in range(12):
+		var x: float = c.x - 33.0 + float(i) * 6.0
+		_add("street", x, 0.13, c.z, 0.12, 0.02, 18.0, Config.COL_WALL)
 
 # ---------- 步行街骑楼（G2） ----------
 
@@ -396,6 +434,10 @@ func _ancient_color(x: float, z: float) -> Color:
 		_: return Config.COL_TILE
 
 func _plan_color(kind: String, tier: String) -> Color:
+	if kind == "parking":
+		return Config.COL_ROAD
+	if kind == "infill":
+		return Config.COL_WALL
 	match tier:
 		"high": return Config.COL_GLASS
 		"mid": return Config.COL_GLASS_WARM
@@ -418,25 +460,25 @@ func _build_multimeshes() -> void:
 	cyl_mesh.radial_segments = 12
 	cyl_mesh.rings = 1
 
-	# PBR 贴图：lerp 到 instance color，低层砖墙/中高层灰泥/地标发光
-	var low_mat: StandardMaterial3D = _pbr("roof", 0.82, 0.06)
-	low_mat.albedo_texture = Assets.texture("plaster_color.jpg")
-	_commit(tier_low, "low", box_mesh, low_mat)
-	_commit(tier_mid, "mid", box_mesh, _pbr("plaster", 0.42, 0.24))
-	_commit(tier_high, "high", box_mesh, _pbr("granite", 0.32, 0.32))
-	var lm_mat: StandardMaterial3D = _pbr("granite", 0.30, 0.38)
+	# 与 web 版 materials.js 材质表对齐：plaster repeat2 / granite repeat2。
+	# 旧代码把 roof 的 normal/rough 与 plaster 的 albedo 混搭，是「建筑材质不对」的直接原因。
+	_commit(tier_low, "low", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
+	_commit(tier_mid, "mid", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
+	_commit(tier_high, "high", box_mesh, _pbr("granite", 0.90, 0.0, 2.0))
+	var lm_mat: StandardMaterial3D = _pbr("granite", 0.90, 0.0, 2.0)
 	lm_mat.emission_enabled = true
 	lm_mat.emission = Config.COL_LANTERN
 	# 只做轻微轮廓辉光：0.9 会让整栋地标变成纯橙黄柱子，压过玻璃体块
 	lm_mat.emission_energy_multiplier = 0.12
 	_commit(landmarks, "landmark", box_mesh, lm_mat)
 	_commit(green, "green", cyl_mesh, _mat(0.96, 0.0))
-	_commit(street_fronts, "street", box_mesh, _pbr("roof", 0.78, 0.04))
+	_commit(street_fronts, "street", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
 
-func _pbr(set_name: String, roughness: float, metallic: float) -> StandardMaterial3D:
+func _pbr(set_name: String, roughness: float, metallic: float, tiling: float = 2.0) -> StandardMaterial3D:
 	# duplicate() 避免修改污染 Assets 的共享缓存
 	var mat: StandardMaterial3D = Assets.pbr_material(set_name, Color.WHITE, roughness).duplicate() as StandardMaterial3D
 	mat.metallic = metallic
+	mat.uv1_scale = Vector3(tiling, tiling, tiling)
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat

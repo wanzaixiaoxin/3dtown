@@ -20,11 +20,13 @@ func _ready() -> void:
 	var span: float = half * 2.0
 
 	base.mesh = _plane(span, span)
-	base.material_override = _mat(Config.COL_GROUND, 0.95, "granite", 32.0)
+	# 与 web 版 materials.js 对齐：grassDark repeat60 / roadStone(sone_paving) repeat18 /
+	# cobble repeat4 / wallStone(brick) repeat14
+	base.material_override = _mat(Color.WHITE, 1.0, "grass", 60.0)
 	base.position.y = Config.GROUND_Y - 0.02
 
 	roads.mesh = _merge_boxes(_road_boxes(span))
-	roads.material_override = _mat(Config.COL_ROAD, 0.92, "stone", 8.0)
+	roads.material_override = _mat(Color(0.62, 0.64, 0.66, 1.0), 0.98, "stone", 18.0)
 
 	var disc: CylinderMesh = CylinderMesh.new()
 	disc.top_radius = Config.PLAZA_RADIUS
@@ -33,15 +35,15 @@ func _ready() -> void:
 	disc.radial_segments = 48
 	disc.rings = 1
 	plaza.mesh = disc
-	plaza.material_override = _mat(Config.COL_STONE, 0.88, "stone", 6.0)
+	plaza.material_override = _mat(Color(0.70, 0.67, 0.63, 1.0), 0.98, "stone", 4.0)
 	plaza.position.y = Config.ROAD_SURFACE_Y + 0.01
 
 	wall.mesh = _merge_boxes(_wall_boxes(half))
-	wall.material_override = _mat(Config.COL_WALL, 0.90, "plaster", 6.0)
+	wall.material_override = _mat(Color(0.73, 0.75, 0.76, 1.0), 1.0, "brick", 14.0)
 
 	# 步行街廊道 x≈0：只保留铺装，不放任何路障；城门缺口也对齐这条廊道
 	street_paving.mesh = _plane(Config.STREET_HALF_WIDTH * 2.0, Config.STREET_LENGTH)
-	street_paving.material_override = _mat(Config.COL_STONE, 0.88, "stone", 4.0)
+	street_paving.material_override = _mat(Color(0.62, 0.60, 0.58, 1.0), 0.98, "stone", 4.0)
 	street_paving.position.y = Config.PAVING_SURFACE_Y
 
 	# 地板碰撞：BoxShape3D 顶面与 GROUND_Y 对齐，玩家落在这里

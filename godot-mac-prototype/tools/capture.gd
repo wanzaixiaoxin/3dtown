@@ -13,8 +13,9 @@ func _ready() -> void:
 	for name in SHOTS:
 		# 夜景
 		GameState.apply_viewpoint(name)
-		await get_tree().process_frame
-		await get_tree().process_frame
+		# 等 45 帧让 GLB 的 Idle/Walk 骨骼动画离开 T-pose 初始帧
+		for _i in range(45):
+			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		var img: Image = get_viewport().get_texture().get_image()
 		if img != null:
