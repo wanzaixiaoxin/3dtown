@@ -92,20 +92,31 @@ func _build_real_props() -> void:
 		var file: String = str(item[0])
 		var h: float = float(item[1])
 		var wanted: Vector2 = Vector2(float(item[2]), float(item[3]))
-		var w: float = maxf(2.0, h * 0.55)
+		# 按模型实测包围盒算占地：旧实现用 h*0.55 估框 + 随机斜放，
+		# 风车/谷仓/寺庙实际占地远大于估框，会插进分区建筑里。
+		var mb: AABB = Assets.measure(file)
+		var s: float = h / maxf(mb.size.y, 0.001)
+		var fw: float = maxf(maxf(mb.size.x, mb.size.z) * s, 2.0)
+		var fd: float = maxf(minf(mb.size.x, mb.size.z) * s, 2.0)
+		var quarter: int = rng.randi_range(0, 3)
+		var yaw: float = float(quarter) * PI * 0.5
+		var w: float = fw if quarter % 2 == 0 else fd
+		var d: float = fd if quarter % 2 == 0 else fw
 		var box: AABB = AABB(
-			Vector3(wanted.x - w * 0.5, Config.GROUND_Y, wanted.y - w * 0.5),
-			Vector3(w, h, w))
+			Vector3(wanted.x - w * 0.5, Config.GROUND_Y, wanted.y - d * 0.5),
+			Vector3(w, h, d))
 		if not Placement.is_free(box):
 			var spot: Vector3 = Placement.find_nearest_free(
 				Vector3(wanted.x, Config.GROUND_Y, wanted.y), box.size)
 			if spot.y < -900.0:
 				continue
-			box = Placement.box_at(spot + Vector3(0.0, h * 0.5, 0.0), box.size)
+			box = AABB(Vector3(spot.x - w * 0.5, Config.GROUND_Y, spot.z - d * 0.5),
+				Vector3(w, h, d))
 			wanted = Vector2(spot.x, spot.z)
+		var mc: Vector3 = mb.position + mb.size * 0.5
+		var pos: Vector3 = Vector3(wanted.x, Config.GROUND_Y, wanted.y) - (Basis(Vector3.UP, yaw) * Vector3(mc.x, 0.0, mc.z)) * s
 		var node: Node3D = Assets.instance_model(file, real_props,
-			Vector3(wanted.x, Config.GROUND_Y, wanted.y),
-			rng.randf_range(0.0, TAU), h, "wood")
+			pos, yaw, h, "wood")
 		if node == null:
 			continue
 		node.name = "RealProp_%d_%s" % [placed, file.substr(0, file.length() - 4)]
@@ -352,12 +363,18 @@ func _build_foliage(rng: RandomNumberGenerator) -> void:
 # 真实质感树木：树皮树干 + 3 分枝 + alpha 叶片交叉卡片（web 版 scenery.js 口径）
 # 4 组叶色 MultiMesh + 树干 + 分枝 = 6 DC，替代原球柱树/彩色球
 # ---------------------------------------------------------------------------
+# 叶簇 [x, y, z, scale]（相对树干顶部，单位 s）。旧实现只有 5 簇且贴图本身覆盖率低，
+# 树冠看起来像散点；扩到 9 簇并做上下两层，冠幅与厚度才够。
 const LEAF_CLUSTERS: Array = [
-	[0.0, 0.90, 0.0, 1.10],
-	[0.85, 1.35, 0.30, 0.90],
-	[-0.85, 1.30, -0.25, 0.88],
-	[0.15, 1.95, -0.35, 0.80],
-	[-0.35, 0.55, 0.75, 0.75],
+	[0.0, 0.90, 0.0, 1.15],
+	[0.85, 1.35, 0.30, 0.95],
+	[-0.85, 1.30, -0.25, 0.93],
+	[0.15, 1.95, -0.35, 0.86],
+	[-0.35, 0.55, 0.75, 0.82],
+	[0.55, 0.75, -0.80, 0.84],
+	[-0.60, 1.75, 0.55, 0.80],
+	[0.95, 0.80, -0.20, 0.78],
+	[0.0, 2.45, 0.10, 0.72],
 ]
 
 func _new_mm(mesh: Mesh, count: int) -> MultiMesh:
@@ -368,18 +385,24 @@ func _new_mm(mesh: Mesh, count: int) -> MultiMesh:
 	mm.instance_count = count
 	return mm
 
-# 两片正交 quad，底部锚定 y=0，UV 下=1 上=0（叶贴图由底部生长）
+# 使用网页版同款叶片贴图与 2.9×2.4 比例；Mac 上用两向正交 quad
+# 替代三向 60° 卡片，减少透明过绘以保持 2560×1440 的 60fps 目标。
+# UV 下=1 上=0，叶贴图与 Canvas 导出图方向一致。
 func _crossed_card_mesh(w: float, h: float) -> ArrayMesh:
 	var verts: PackedVector3Array = PackedVector3Array()
 	var uvs: PackedVector2Array = PackedVector2Array()
 	var inds: PackedInt32Array = PackedInt32Array()
-	for rot in [0.0, PI * 0.5]:
+	# 三向（0/60/120°）而非两向正交：叶簇从任何角度看都有厚度，
+	# 两向时侧视只剩一条线，树冠显得稀疏。
+	for rot in [0.0, PI / 3.0, PI * 2.0 / 3.0]:
 		var ca: float = cos(rot)
 		var sa: float = sin(rot)
 		var base: int = verts.size()
+		# 以簇中心为原点（y 从 -h/2 到 +h/2）：旧实现以底边为原点，
+		# 簇偏移 0.9s 全部加在树干顶之上，树干与树冠之间出现 0.9s 空隙。
 		var corners: Array[Vector3] = [
-			Vector3(-w * 0.5, 0.0, 0.0), Vector3(w * 0.5, 0.0, 0.0),
-			Vector3(w * 0.5, h, 0.0), Vector3(-w * 0.5, h, 0.0),
+			Vector3(-w * 0.5, -h * 0.5, 0.0), Vector3(w * 0.5, -h * 0.5, 0.0),
+			Vector3(w * 0.5, h * 0.5, 0.0), Vector3(-w * 0.5, h * 0.5, 0.0),
 		]
 		for c in corners:
 			verts.append(Vector3(c.x * ca - c.z * sa, c.y, c.x * sa + c.z * ca))
@@ -401,9 +424,12 @@ func _leaf_material(file: String) -> StandardMaterial3D:
 	mat.albedo_texture = Assets.texture(file)
 	# Godot 4.7 用 transparency + TRANSPARENCY_ALPHA_SCISSOR（无 alpha_mode 属性）
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat.alpha_scissor_threshold = 0.36
+	# 0.38 会把叶片贴图里大量半透明边缘裁掉，冠层只剩零星散点；0.22 保留完整叶形。
+	mat.alpha_scissor_threshold = 0.22
 	mat.roughness = 0.95
-	mat.double_sided = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 双面卡片背面法线朝外会被照成近黑；用 wrap 漫反射让背光叶面也保有亮度。
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat
@@ -412,7 +438,8 @@ func _build_trees_card(rng: RandomNumberGenerator) -> void:
 	if tree_trunks == null or _tree_sites.is_empty():
 		return
 	var count: int = _tree_sites.size()
-	var bark_mat: StandardMaterial3D = Assets.pbr_material("cedar_bark", Color.WHITE, 0.95).duplicate() as StandardMaterial3D
+	# 网页版 m.trunk = woodTexture(66,40,26)，不是 CC0 杉树皮。
+	var bark_mat: StandardMaterial3D = Assets.pbr_material("web_trunk", Color.WHITE, 0.95).duplicate() as StandardMaterial3D
 	bark_mat.vertex_color_use_as_albedo = true
 	bark_mat.vertex_color_is_srgb = true
 	bark_mat.uv1_scale = Vector3(1.0, 2.0, 1.0)
@@ -425,7 +452,13 @@ func _build_trees_card(rng: RandomNumberGenerator) -> void:
 	var trunk_mm: MultiMesh = _new_mm(trunk_mesh, count)
 	tree_trunks.multimesh = trunk_mm
 	tree_trunks.material_override = bark_mat
-	var branch_mm: MultiMesh = _new_mm(trunk_mesh, count * 3)
+	var branch_mesh: CylinderMesh = CylinderMesh.new()
+	branch_mesh.top_radius = 0.04
+	branch_mesh.bottom_radius = 0.09
+	branch_mesh.height = 1.0
+	branch_mesh.radial_segments = 5
+	branch_mesh.rings = 1
+	var branch_mm: MultiMesh = _new_mm(branch_mesh, count * 3)
 	tree_branches.multimesh = branch_mm
 	tree_branches.material_override = bark_mat
 
@@ -434,8 +467,8 @@ func _build_trees_card(rng: RandomNumberGenerator) -> void:
 	var leaf_counts: Array[int] = [0, 0, 0, 0]
 	for site in _tree_sites:
 		leaf_counts[_leaf_group(int(site["k"]))] += LEAF_CLUSTERS.size()
-	# 放大到 4.2×3.4：原 2.9×2.4 在 520m 城市中缩成小点，看不出树形
-	var card_mesh: ArrayMesh = _crossed_card_mesh(4.2, 3.4)
+	# 与网页版 buildRealTree 一致：2.9×2.4 叶卡片比例。
+	var card_mesh: ArrayMesh = _crossed_card_mesh(3.2, 2.7)
 	var leaf_mms: Array[MultiMesh] = []
 	for g in range(4):
 		var mm: MultiMesh = _new_mm(card_mesh, maxi(leaf_counts[g], 1))
@@ -454,12 +487,18 @@ func _build_trees_card(rng: RandomNumberGenerator) -> void:
 		trunk_mm.set_instance_transform(i, Transform3D(
 			Basis().scaled(Vector3(s, trunk_h, s)), Vector3(x, trunk_h * 0.5, z)))
 		trunk_mm.set_instance_color(i, Color.WHITE)
+		# 分枝：从树干顶部向外上方斜出，末端落在叶簇内。
+		# 旧实现把圆柱中心放在 (cos a, sin a) 偏移处，但 basis 把 Y 轴倒向 -sin a，
+		# 方向与偏移相反 → 分枝横穿树干向另一侧伸出，看起来像三条腿。
+		var attach: Vector3 = Vector3(x, trunk_h * 0.84, z)
+		var branch_len: float = 1.35 * s
 		for b in range(3):
 			var a: float = TAU * float(b) / 3.0 + float(i) * 0.37
-			var basis: Basis = Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, 0.72)
+			var basis: Basis = Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, 0.62)
+			var axis: Vector3 = basis.y.normalized()
 			branch_mm.set_instance_transform(i * 3 + b, Transform3D(
-				basis.scaled(Vector3(s, 1.5 * s, s)),
-				Vector3(x + cos(a) * 0.45 * s, trunk_h * 0.82, z + sin(a) * 0.45 * s)))
+				basis.scaled(Vector3(s, branch_len, s)),
+				attach + axis * (branch_len * 0.5)))
 			branch_mm.set_instance_color(i * 3 + b, Color.WHITE)
 		var gi: int = _leaf_group(int(site["k"]))
 		for c in range(LEAF_CLUSTERS.size()):
@@ -554,7 +593,11 @@ func _mat(roughness: float, metallic: float, set_name: String = "", tiling: floa
 	var mat: StandardMaterial3D
 	if set_name != "":
 		mat = Assets.pbr_material(set_name, Color.WHITE, roughness).duplicate() as StandardMaterial3D
-		mat.uv1_scale = Vector3(tiling, tiling, tiling)
+		# 园林构件（亭台/花箱/船）尺寸差异大，BoxMesh 的 0..1 UV 会把贴图拉伸；
+		# 改用世界坐标三平面投影。
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.5, 0.5, 0.5)
 	else:
 		mat = StandardMaterial3D.new()
 		mat.albedo_color = Color.WHITE

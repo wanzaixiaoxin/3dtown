@@ -50,10 +50,12 @@ func _ready() -> void:
 	_night_amount = _night_target
 	_allowed = int(round(float(Config.VEHICLE_COUNT) * (1.0 - 0.65 * _night_amount)))
 
-	# 路网取 Config.ROAD_LINES 的内圈五条线；±240 为城市边界不做通行线
+	# 路网取 Config.ROAD_LINES 的内圈线；±240 为城市边界不做通行线。
+	# 0.0 线必须排除：x=0 是古镇步行街廊道、z=0 穿过中心广场，
+	# 旧实现让车辆沿这两条线行驶，公交车直接开进步行街（街景里的浅蓝大方块）。
 	_roads = []
 	for line in Config.ROAD_LINES:
-		if absf(float(line)) <= 200.0:
+		if absf(float(line)) <= 200.0 and absf(float(line)) > 0.01:
 			_roads.append(float(line))
 
 	GameState.time_changed.connect(_on_time_changed)

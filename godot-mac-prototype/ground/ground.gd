@@ -15,35 +15,40 @@ extends Node3D
 
 const GATE_HALF: float = 9.0
 
+# 贴图平铺周期（世界米 / 一次重复）。UV 在网格里按世界坐标生成，材质 uv1_scale 恒为 1。
+const GRASS_TILE: float = 5.0
+const ROAD_TILE: float = 5.0
+const PLAZA_TILE: float = 4.0
+const WALL_TILE: float = 3.0
+const PAVING_TILE: float = 3.0
+
 func _ready() -> void:
 	var half: float = Config.CITY_HALF
 	var span: float = half * 2.0
 
-	base.mesh = _plane(span, span)
-	# 与 web 版 materials.js 对齐：grassDark repeat60 / roadStone(sone_paving) repeat18 /
-	# cobble repeat4 / wallStone(brick) repeat14
-	base.material_override = _mat(Color.WHITE, 1.0, "grass", 60.0)
+	# 所有地面网格统一用「世界空间 UV（米 / tile）」，不再依赖 PlaneMesh/CylinderMesh
+	# 自带的 0..1 UV —— 520m 地面、14m×180m 步行街铺装用归一化 UV 会被拉成条纹。
+	base.mesh = _quad_world(span, span, GRASS_TILE)
+	base.material_override = _mat(Color(0.84, 0.90, 0.80, 1.0), 1.0, "grass")
+	# 单张 520m 大 quad 自建网格：绕序与 PlaneMesh 相反时会被背面剔除而整片消失，
+	# 关掉剔除最稳妥（地面永远只从上方看，双面无额外开销）。
+	(base.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 	base.position.y = Config.GROUND_Y - 0.02
 
-	roads.mesh = _merge_boxes(_road_boxes(span))
-	roads.material_override = _mat(Color(0.62, 0.64, 0.66, 1.0), 0.98, "stone", 18.0)
+	roads.mesh = _merge_boxes(_road_boxes(span), ROAD_TILE)
+	roads.material_override = _mat(Color(0.96, 0.97, 0.99, 1.0), 0.98, "stone")
 
-	var disc: CylinderMesh = CylinderMesh.new()
-	disc.top_radius = Config.PLAZA_RADIUS
-	disc.bottom_radius = Config.PLAZA_RADIUS
-	disc.height = 0.04
-	disc.radial_segments = 48
-	disc.rings = 1
-	plaza.mesh = disc
-	plaza.material_override = _mat(Color(0.70, 0.67, 0.63, 1.0), 0.98, "stone", 4.0)
+	plaza.mesh = _disc_world(Config.PLAZA_RADIUS, PLAZA_TILE, 48)
+	plaza.material_override = _mat(Color(0.95, 0.92, 0.88, 1.0), 0.98, "stone")
+	(plaza.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 	plaza.position.y = Config.ROAD_SURFACE_Y + 0.01
 
-	wall.mesh = _merge_boxes(_wall_boxes(half))
-	wall.material_override = _mat(Color(0.73, 0.75, 0.76, 1.0), 1.0, "brick", 14.0)
+	wall.mesh = _merge_boxes(_wall_boxes(half), WALL_TILE)
+	wall.material_override = _mat(Color(0.92, 0.93, 0.94, 1.0), 1.0, "brick")
 
 	# 步行街廊道 x≈0：只保留铺装，不放任何路障；城门缺口也对齐这条廊道
-	street_paving.mesh = _plane(Config.STREET_HALF_WIDTH * 2.0, Config.STREET_LENGTH)
-	street_paving.material_override = _mat(Color(0.62, 0.60, 0.58, 1.0), 0.98, "stone", 4.0)
+	street_paving.mesh = _quad_world(Config.STREET_HALF_WIDTH * 2.0, Config.STREET_LENGTH, PAVING_TILE)
+	street_paving.material_override = _mat(Color(0.93, 0.90, 0.86, 1.0), 0.98, "stone")
 	street_paving.position.y = Config.PAVING_SURFACE_Y
 
 	# 地板碰撞：BoxShape3D 顶面与 GROUND_Y 对齐，玩家落在这里
@@ -145,27 +150,96 @@ func _mat(color: Color, roughness: float, set_name: String = "", tiling: float =
 	var mat: StandardMaterial3D
 	if set_name != "":
 		mat = Assets.pbr_material(set_name, color, roughness).duplicate() as StandardMaterial3D
-		# 520m 地面必须平铺，否则 512px 贴图被拉伸成糊面
+		# UV 已在网格里按世界坐标生成（米 / tile），这里不再缩放；
+		# 旧实现靠 uv1_scale 放大 PlaneMesh 的 0..1 UV，长宽比悬殊时会被拉成条纹。
 		mat.uv1_scale = Vector3(tiling, tiling, tiling)
 	else:
 		mat = StandardMaterial3D.new()
 		mat.albedo_color = color
 		mat.roughness = roughness
 	mat.metallic = 0.0
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
+	# 这些是普通 MeshInstance3D（无 instance color），开 vertex_color_use_as_albedo
+	# 只会引入无意义的顶点色相乘，去掉以免路面被乘暗。
 	return mat
+
+# 世界空间平面投影 UV：按面法线选两个轴，UV = 世界坐标 / tile（米）
+func _world_uv(p: Vector3, n: Vector3, tile: float) -> Vector2:
+	var ax: Vector3 = n.abs()
+	if ax.y >= ax.x and ax.y >= ax.z:
+		return Vector2(p.x, p.z) / tile
+	if ax.x >= ax.z:
+		return Vector2(p.z, p.y) / tile
+	return Vector2(p.x, p.y) / tile
 
 func _plane(width: float, depth: float) -> PlaneMesh:
 	var mesh: PlaneMesh = PlaneMesh.new()
 	mesh.size = Vector2(width, depth)
 	return mesh
 
-func _merge_boxes(transforms: Array[Transform3D]) -> ArrayMesh:
+# 水平矩形（中心在原点），带世界空间 UV
+func _quad_world(width: float, depth: float, tile: float) -> ArrayMesh:
+	var hw: float = width * 0.5
+	var hd: float = depth * 0.5
+	var verts: PackedVector3Array = PackedVector3Array([
+		Vector3(-hw, 0.0, -hd), Vector3(hw, 0.0, -hd),
+		Vector3(hw, 0.0, hd), Vector3(-hw, 0.0, hd),
+	])
+	var uvs: PackedVector2Array = PackedVector2Array()
+	for v in verts:
+		uvs.append(_world_uv(v, Vector3.UP, tile))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	arrays[Mesh.ARRAY_TANGENT] = PackedFloat32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	# Godot 正面为逆时针：(v1-v0)×(v2-v0) 必须指向 +Y。
+	# 旧顺序 [0,2,1,0,3,2] 的叉积指向 -Y，整片草地被背面剔除。
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+# 水平圆盘（中心在原点），带世界空间 UV
+func _disc_world(radius: float, tile: float, segments: int) -> ArrayMesh:
+	var verts: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var tangents: PackedFloat32Array = PackedFloat32Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var inds: PackedInt32Array = PackedInt32Array()
+	verts.append(Vector3.ZERO)
+	normals.append(Vector3.UP)
+	tangents.append_array([1.0, 0.0, 0.0, 1.0])
+	uvs.append(_world_uv(Vector3.ZERO, Vector3.UP, tile))
+	for i in range(segments):
+		var a: float = TAU * float(i) / float(segments)
+		var p: Vector3 = Vector3(cos(a) * radius, 0.0, sin(a) * radius)
+		verts.append(p)
+		normals.append(Vector3.UP)
+		tangents.append_array([1.0, 0.0, 0.0, 1.0])
+		uvs.append(_world_uv(p, Vector3.UP, tile))
+	for i in range(segments):
+		var a0: int = 1 + i
+		var a1: int = 1 + (i + 1) % segments
+		inds.append_array([0, a1, a0])
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = inds
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+func _merge_boxes(transforms: Array[Transform3D], tile: float = 4.0) -> ArrayMesh:
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var vertices: PackedVector3Array = PackedVector3Array()
 	var normals: PackedVector3Array = PackedVector3Array()
+	var tangents: PackedFloat32Array = PackedFloat32Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
 	var indices: PackedInt32Array = PackedInt32Array()
 
 	var faces: Array = [
@@ -179,15 +253,27 @@ func _merge_boxes(transforms: Array[Transform3D]) -> ArrayMesh:
 
 	for transform in transforms:
 		for face in faces:
-			var normal: Vector3 = transform.basis * face[4]
+			var normal: Vector3 = (transform.basis * face[4]).normalized()
+			# 必须给切线：材质开了法线贴图，缺 ARRAY_TANGENT 时法线扰动失效，
+			# 路面会被渲染成全黑（旧版道路全黑的根因）。
+			var tangent: Vector3 = normal.cross(Vector3.UP)
+			if tangent.length() < 0.001:
+				tangent = Vector3.RIGHT
+			tangent = tangent.normalized()
 			var start: int = vertices.size()
 			for corner in range(4):
-				vertices.append(transform * face[corner])
+				var v: Vector3 = transform * face[corner]
+				vertices.append(v)
 				normals.append(normal)
+				tangents.append_array([tangent.x, tangent.y, tangent.z, 1.0])
+				# 世界空间 UV：旧实现完全没有 ARRAY_TEX_UV，贴图被采成单像素并拉成条纹。
+				uvs.append(_world_uv(v, normal, tile))
 			indices.append_array([start, start + 1, start + 2, start, start + 2, start + 3])
 
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh: ArrayMesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

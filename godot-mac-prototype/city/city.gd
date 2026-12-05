@@ -26,8 +26,10 @@ var _plan_boxes: Array = []
 func _ready() -> void:
 	for group in GROUPS:
 		_groups[group] = []
-	_generate_districts()
+	# 地标必须先于分区占位：旧顺序下 3 座地标全部与分区框重叠被跳过，
+	# Landmarks MultiMesh 为 0，城市天际线缺失。
 	_generate_landmarks()
+	_generate_districts()
 	_generate_street_fronts()
 	_build_multimeshes()
 	_build_real_ancient_houses()
@@ -49,16 +51,28 @@ func _build_real_ancient_houses() -> void:
 				if absf(x + 16.0) < 13.0 and absf(z - 10.0) < 16.0:
 					continue
 				var h: float = rng.randf_range(8.0, 12.0)
-				var w: float = rng.randf_range(7.0, 10.0)
-				var box: AABB = AABB(
-					Vector3(x - w * 0.5, Config.GROUND_Y, z - w * 0.5),
-					Vector3(w, h, w))
-				if not Placement.is_free(box):
-					continue
 				# ANCIENT_HOUSES 前 12 项为老宅/商铺，后项为现代楼；这里只取老宅
 				var file: String = Assets.ANCIENT_HOUSES[rng.randi_range(0, 11)]
+				# 按模型实测包围盒推算占地：旧实现用随机 7~10m 的方框，
+				# 框比模型实际占地小、又随机斜放，导致相邻老宅互相穿插。
+				var mb: AABB = Assets.measure(file)
+				var s: float = h / maxf(mb.size.y, 0.001)
+				var fw: float = maxf(mb.size.x, mb.size.z) * s
+				var fd: float = minf(mb.size.x, mb.size.z) * s
+				var quarter: int = rng.randi_range(0, 3)
+				var yaw: float = float(quarter) * PI * 0.5
+				var w: float = fw if quarter % 2 == 0 else fd
+				var d: float = fd if quarter % 2 == 0 else fw
+				var box: AABB = AABB(
+					Vector3(x - w * 0.5, Config.GROUND_Y, z - d * 0.5),
+					Vector3(w, h, d))
+				if not Placement.is_free(box):
+					continue
+				# 模型原点不一定在占地中心：把包围盒中心对齐到格点
+				var mc: Vector3 = mb.position + mb.size * 0.5
+				var pos: Vector3 = Vector3(x, Config.GROUND_Y, z) - (Basis(Vector3.UP, yaw) * Vector3(mc.x, 0.0, mc.z)) * s
 				var node: Node3D = Assets.instance_model(file, real_buildings,
-					Vector3(x, Config.GROUND_Y, z), rng.randf_range(0.0, TAU), h, "plaster")
+					pos, yaw, h, "plaster")
 				if node == null:
 					continue
 				node.name = "AncientHouse_%d" % placed
@@ -160,12 +174,17 @@ func _generate_landmarks() -> void:
 		var z: float = float(lm["z"])
 		var h: float = float(lm["h"])
 		var w: float = float(lm["w"])
+		var lm_size: Vector3 = Vector3(w * 2.2, h, w * 2.2)
 		var lm_box: AABB = AABB(
-			Vector3(x - w * 1.1, Config.GROUND_Y, z - w * 1.1),
-			Vector3(w * 2.2, h, w * 2.2),
-		)
+			Vector3(x - w * 1.1, Config.GROUND_Y, z - w * 1.1), lm_size)
 		if not Placement.is_free(lm_box):
-			continue
+			# 不直接放弃：就近找空位，保证 3 座地标都能立起来
+			var spot: Vector3 = Placement.find_nearest_free(Vector3(x, Config.GROUND_Y, z), lm_size)
+			if spot.y < -900.0:
+				continue
+			x = spot.x
+			z = spot.z
+			lm_box = AABB(Vector3(x - w * 1.1, Config.GROUND_Y, z - w * 1.1), lm_size)
 		Placement.register("landmark_%d" % index, lm_box)
 		_box("landmark", x, h * 0.5, z, w, h, w, _glass_color(rng))
 		_box("landmark", x, h + 3.0, z, w * 0.62, 6.0, w * 0.62, Config.COL_LANTERN)
@@ -324,10 +343,15 @@ func _build_prison(rng: RandomNumberGenerator, c: Vector3) -> void:
 func _build_station(rng: RandomNumberGenerator, c: Vector3) -> void:
 	_box("mid", c.x, 9.0, c.z - 12.0, 46.0, 18.0, 22.0, Config.COL_GLASS_WARM)
 	_box("mid", c.x, 14.0, c.z + 14.0, 54.0, 2.0, 24.0, Config.COL_WALL)
+	# 站前雨棚旧实现只有一块 y=13~15 的悬空板、无任何支撑 → 空中悬浮方块。补 6 根立柱落地。
+	for i in range(3):
+		for k in range(2):
+			_box("mid", c.x - 22.0 + float(i) * 22.0, 6.5,
+				c.z + 14.0 + (float(k) - 0.5) * 18.0, 1.4, 13.0, 1.4, Config.COL_WALL)
 	for i in range(2):
 		_box("mid", c.x, 0.5, c.z + 12.0 + float(i) * 12.0, 56.0, 1.0, 5.0, Config.COL_STONE)
 	_box("mid", c.x - 20.0, 22.0, c.z - 12.0, 6.0, 44.0, 6.0, Config.COL_WALL)
-	_box("mid", c.x - 20.0, 30.0, c.z - 8.8, 3.0, 3.0, 0.5, Config.COL_LANTERN)
+	_box("mid", c.x - 20.0, 30.0, c.z - 8.9, 3.0, 3.0, 0.5, Config.COL_LANTERN)
 
 func _build_generic(rng: RandomNumberGenerator, c: Vector3, tier: String,
 		zone_w: float = 78.0, zone_d: float = 78.0) -> void:
@@ -355,16 +379,26 @@ func _generate_street_fronts() -> void:
 	var tile: Color = Config.COL_RED.lerp(Config.COL_TILE, 0.55)
 	var spacing: float = 6.0
 	var half: float = Config.STREET_LENGTH * 0.5
-	var posts: int = int(Config.STREET_LENGTH / spacing)
-	var arcade_len: float = Config.ARCADE_Z_END - Config.ARCADE_Z_START
-	var arcade_z: float = (Config.ARCADE_Z_START + Config.ARCADE_Z_END) * 0.5
+	# 骑楼段（ARCADE_Z_START~END）已由 pedestrian 模块建柱列/横梁/瓦顶/栏杆，
+	# 这里只补骑楼之外的街段，避免两套构件叠在同一位置穿模；
+	# 旧实现还在 y=5.7 加了一条无支撑横梁（空中悬浮方块），直接删除。
+	var segments: Array = [
+		[-half, Config.ARCADE_Z_START],
+		[Config.ARCADE_Z_END, half],
+	]
 	for side in [-1.0, 1.0]:
 		var post_x: float = side * (Config.STREET_HALF_WIDTH - 1.0)
-		for i in range(posts + 1):
-			var z: float = -half + float(i) * spacing
-			_add("street", post_x, 1.7, z, 0.45, 3.4, 0.45, wood)
-		_add("street", side * (Config.STREET_HALF_WIDTH - 0.1), 3.55, 0.0, 2.6, 0.30, Config.STREET_LENGTH + 1.0, tile)
-		_add("street", side * (Config.STREET_HALF_WIDTH - 1.6), 5.7, arcade_z, 3.2, 0.24, arcade_len, tile)
+		for seg in segments:
+			var z0: float = float(seg[0])
+			var z1: float = float(seg[1])
+			if z1 - z0 < 1.0:
+				continue
+			var count: int = int((z1 - z0) / spacing) + 1
+			for i in range(count + 1):
+				var z: float = z0 + (z1 - z0) * float(i) / float(count)
+				_add("street", post_x, 1.7, z, 0.45, 3.4, 0.45, wood)
+			_add("street", side * (Config.STREET_HALF_WIDTH - 0.1), 3.55,
+				(z0 + z1) * 0.5, 2.6, 0.30, (z1 - z0) + 1.0, tile)
 
 # ---------- 低层绘制工具 ----------
 
@@ -478,7 +512,11 @@ func _pbr(set_name: String, roughness: float, metallic: float, tiling: float = 2
 	# duplicate() 避免修改污染 Assets 的共享缓存
 	var mat: StandardMaterial3D = Assets.pbr_material(set_name, Color.WHITE, roughness).duplicate() as StandardMaterial3D
 	mat.metallic = metallic
-	mat.uv1_scale = Vector3(tiling, tiling, tiling)
+	# 楼体是 BoxMesh（每面 UV 0..1），从 6m 到 60m 的体块共用一个 uv1_scale 时
+	# 贴图会被按长宽比拉伸；改用世界坐标三平面投影，墙面密度与楼体尺寸无关。
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(0.35, 0.35, 0.35)
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat

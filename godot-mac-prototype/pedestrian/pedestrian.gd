@@ -4,6 +4,7 @@ extends Node3D
 
 @onready var shop_structures: MultiMeshInstance3D = $ShopStructures
 @onready var arcade_structures: MultiMeshInstance3D = $ArcadeStructures
+@onready var arcade_roofs: MultiMeshInstance3D = $ArcadeRoofs
 @onready var lanterns: MultiMeshInstance3D = $Lanterns
 @onready var real_shops: Node3D = $RealShops
 
@@ -101,13 +102,19 @@ func _build_real_shops() -> void:
 	for site in _real_shop_sites:
 		var side: float = float(site["side"])
 		var z: float = float(site["z"])
-		var x: float = float(site["x"]) + side * 1.4
+		var x: float = float(site["x"])
 		var file: String = REAL_SHOP_POOL[rng.randi_range(0, REAL_SHOP_POOL.size() - 1)]
 		# 模型正面多为 +Z；让门面朝街心（右侧店铺朝 -X，左侧朝 +X）
-		var yaw: float = -side * PI * 0.5 + rng.randf_range(-0.06, 0.06)
-		var h: float = rng.randf_range(4.0, 4.6)
-		var node: Node3D = Assets.instance_model(file, real_shops,
-			Vector3(x, Config.GROUND_Y, z), yaw, h, "wood")
+		var yaw: float = -side * PI * 0.5
+		var mb: AABB = Assets.measure(file)
+		# 按实测包围盒同时约束高度与占地：店铺位 6.0(进深) × 9.6(面宽)，
+		# 旧实现只按高度缩放并把模型中心偏到 x+1.4，模型会顶穿相邻店铺与骑楼。
+		var s: float = minf(4.4 / maxf(mb.size.y, 0.001),
+			minf(9.0 / maxf(mb.size.x, 0.001), 5.6 / maxf(mb.size.z, 0.001)))
+		var h: float = mb.size.y * s
+		var mc: Vector3 = mb.position + mb.size * 0.5
+		var pos: Vector3 = Vector3(x, Config.GROUND_Y, z) - (Basis(Vector3.UP, yaw) * Vector3(mc.x, 0.0, mc.z)) * s
+		var node: Node3D = Assets.instance_model(file, real_shops, pos, yaw, h, "wood")
 		if node == null:
 			continue
 		node.name = "RealShop_%d" % placed
@@ -121,6 +128,8 @@ func _build_real_shops() -> void:
 func _build_arcade() -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
+	var roof_txs: Array[Transform3D] = []
+	var roof_cols: Array[Color] = []
 	var z0: float = Config.ARCADE_Z_START
 	var z1: float = Config.ARCADE_Z_END
 	var span: float = z1 - z0
@@ -135,11 +144,11 @@ func _build_arcade() -> void:
 			_add_box(txs, cols, Vector3(0.28, 3.15, 0.28), Vector3(px, 1.575, z), Config.COL_WOOD)
 		# 连续横梁
 		_add_box(txs, cols, Vector3(0.34, 0.22, span + 0.6), Vector3(px, 3.22, zmid), Config.COL_WOOD)
-		# 瓦顶：向店铺一侧挑出 3.4m
-		_add_box(txs, cols, Vector3(3.4, 0.18, span + 0.8),
+		# 瓦顶：向店铺一侧挑出 3.4m。单独一组 MultiMesh，用瓦片 PBR 而不是石板贴图
+		_add_box(roof_txs, roof_cols, Vector3(3.4, 0.18, span + 0.8),
 			Vector3(float(side) * (ARCADE_X + 1.7), 3.58, zmid), Config.COL_TILE)
 		# 檐口压条
-		_add_box(txs, cols, Vector3(0.22, 0.18, span + 0.8),
+		_add_box(roof_txs, roof_cols, Vector3(0.22, 0.18, span + 0.8),
 			Vector3(px, 3.62, zmid), Color(0.28, 0.33, 0.37, 1.0))
 		# 二层栏杆：上扶手 + 立杆
 		_add_box(txs, cols, Vector3(0.12, 0.1, span + 0.8), Vector3(px, 4.45, zmid), Config.COL_WOOD)
@@ -182,6 +191,7 @@ func _build_arcade() -> void:
 				Vector3(float(side) * 5.75, 0.78, float(zp)), Config.COL_GREEN)
 
 	_apply_mm(arcade_structures, _box_mesh(), _stone_mat(), txs, cols)
+	_apply_mm(arcade_roofs, _box_mesh(), _roof_mat(), roof_txs, roof_cols)
 
 # ---------------------------------------------------------------------------
 # 灯笼：自发光暖色，夜间由 time_changed 增强
@@ -261,8 +271,24 @@ func _sphere_mesh() -> SphereMesh:
 func _stone_mat() -> StandardMaterial3D:
 	# 石板 / 木构共享材质：PBR 三通道 + 适度平铺，instance color 决定业态配色
 	var mat: StandardMaterial3D = Assets.pbr_material("stone", Color.WHITE, 0.8).duplicate() as StandardMaterial3D
-	mat.uv1_scale = Vector3(2.0, 2.0, 2.0)
+	# BoxMesh 的 UV 是每面 0..1，构件尺寸从 0.16m 到 85m 不等，uv1_scale 会把
+	# 贴图按长宽比拉伸；改用世界坐标三平面投影，所有构件密度一致。
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(0.6, 0.6, 0.6)
 	mat.metallic = 0.06
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+func _roof_mat() -> StandardMaterial3D:
+	# 骑楼瓦顶：灰瓦 PBR。旧实现复用石板材质，屋面看起来像一整块石板。
+	var mat: StandardMaterial3D = Assets.pbr_material("grey_roof", Color.WHITE, 0.85).duplicate() as StandardMaterial3D
+	# 同上：3.4m × 85m 的瓦顶面用归一化 UV 会被拉成条纹。
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
+	mat.metallic = 0.0
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat

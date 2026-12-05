@@ -221,7 +221,8 @@ func _apply_time(preset: String) -> void:
 		fog_color = fog_color.lerp(Color(0.46, 0.50, 0.56, 1.0), 0.35)
 
 	_env.background_color = sky
-	_env.ambient_light_color = sky
+	# 环境光不能直接用天空色：夜间天空接近纯黑，会把路面压成全黑。
+	_env.ambient_light_color = sky.lerp(Color(0.62, 0.68, 0.82, 1.0), 0.55)
 	_env.ambient_light_energy = ambient
 	_env.fog_light_color = fog_color
 	_env.fog_enabled = GameState.fog_enabled

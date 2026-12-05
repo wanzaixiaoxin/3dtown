@@ -296,8 +296,8 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 | 反馈项 | 根因（已核验） | 修复 |
 |---|---|---|
 | 房屋布局 | web 版 `CITY_ZONES` 是原始格坐标 `×3.125` 的内环 4×4 功能分区 + 外环带状设施；Godot 用 `gx×78`，中心错位 28–72m，且完全缺 `BLOCK_CENTERS` 街坊填充 | `config.gd` 换成 19 个 web 版坐标分区；`city.gd` 加 6×6 街坊填充（本轮生成 13 块）、`parking` 专用建造、小街区按 18m 缩放体块 |
-| 地面材质 | web 版 `grassTexture(60)`、`roadStone=stone_paving repeat18`、`cobble repeat4`、`wallStone=brick repeat14`；Godot 是 granite repeat32 + stone repeat8 的灰色地 | 生成 `grass_card.png`，补齐 30 张 Poly Haven 贴图，按 web 版键与 repeat 值重设 5 类地面材质 |
-| 树木质感 | web 版是 `树皮树干 + 3 分枝 + 5 簇 alpha 叶片交叉卡片 + 风摆`；Godot 是彩色球柱树 | 程序化生成 5 张叶片/花/柳条 alpha 贴图；实现 `_crossed_card_mesh()` 与 4 组叶色 MultiMesh（428 树 / 2140 叶片簇 / 6 DC）；树干用 `chinese_cedar_bark`，显式写 `instance_color=WHITE` 修复默认透明黑导致的乘黑 |
+| 地面材质 | web 版 `grassTexture(60)`、`roadStone=stone_paving repeat18`、`cobble repeat4`、`wallStone=brick repeat14`；Godot 是 granite repeat32 + stone repeat8 的灰色地 | `stone_paving` 三通道直接复用 web 原文件（SHA-256 一致）；新增 `tools/generate_web_textures.py`，按 web Canvas 算法导出 `ground_grass.png`，保持 repeat60 |
+| 树木质感 | web 版是 `树皮树干 + 3 分枝 + 5 簇 alpha 叶片交叉卡片 + 风摆`；Godot 是彩色球柱树 | 按 web 算法导出 `leaf_green/dark/autumn`、`blossom`、`willow`；树干改用 web `woodTexture(66,40,26)` 输出的 `trunk_wood.png`；4 组叶色 MultiMesh（428 树 / 2140 叶片簇 / 6 DC），显式写 `instance_color=WHITE` |
 | 建筑材质 | `city.gd` 把 `roof` 的 normal/rough 与 `plaster_color` 的 albedo 混搭；GLB 白模无 albedo 贴图，整片纯白 | 按 web 版 `materials.js` 重设 plaster/granite repeat2；GLB 按用途补 `beige_wall` / `wood_plank` 贴图并压暗去糖果感；门店从亮橙杉木改深棕主木纹 |
 
 附带修复：人物/动物 GLB 自带 44/6 条骨骼动画（Idle/Walk/Run），接入按移动状态切换；此前用 `is_playing` 做重播条件会把骨骼钉在第 0 帧（T-pose），已改为仅目标动画变化时 `play()`。
@@ -306,10 +306,63 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 
 引擎导入零错误、主场景 120 帧零错误、冻结 22/22=100%、导出包 120 帧零错误。昼夜三机位引擎内截图目视：草地/石板路分区清晰、功能街坊成网格、树冠可辨为绿色团块、老宅蓝灰瓦顶与米色墙面分离、店面不再刺眼橙色。
 
-基准（2560×1440，`--no-vsync`，360 帧）：`DC=300`、`frame_ms=15.86`、`primitives=517792`、`occupied=1637`、`reserved=872`。15.86ms 仍在 60fps 的 16.67ms 预算内。导出 `build/Town.app` 234MB Universal（x86_64+arm64）。
+基准（2560×1440，`--no-vsync`，360 帧）：`DC=298`、`frame_ms=16.74`、`fps=60.0`、`primitives=494392`、`occupied=1637`、`reserved=872`。16.74ms 达到 60fps 的 16.67ms 预算边界。导出 `build/Town.app` 234MB Universal（x86_64+arm64），导出包 120 帧启动零错误。
 
-### 10.3 未闭合
+### 10.3 网页版树木/地面素材精确复用（2026-12-03）
+
+- 地面 `stone_paving` 的 color/normal/roughness 与 web 源文件 SHA-256 完全一致；草地由 `tools/generate_web_textures.py` 复刻 `materials.js::grassTexture(60)` 的 512px Canvas 算法。
+- 叶片、暗叶、秋叶、樱花、柳条、草地卡片、花朵卡片与树干木纹均按 `scenery.js` / `materials.js` 的尺寸、颜色、数量与形状算法导出；随机数使用固定种子，保证可复现。
+- 树冠使用 web 版 2.9×2.4 比例与 5 簇布局。三向 60° 卡片实测降至 57–58fps，因此 Mac 版优化为两向正交卡片；贴图来源与树冠比例不变，最终 60.0fps。
+- 叶片卡片关闭投影以控制透明过绘，树干/分枝、建筑、地面阴影保留。Godot 4.7 的双面材质使用 `cull_mode = CULL_DISABLED`，旧的 `double_sided` 会触发兼容警告。
+
+### 10.4 未闭合
 
 人物近景骨骼动画的最终观感仍需窗口内目视；Q3 Developer ID 签名公证未闭合；37 个 GLB 中剩余 10 个未接入。
+
+## 11. 八项缺陷一次性收口（2026-12-05）
+
+> 触发：用户反馈「树干和树叶没连在一起、树干像有三条腿、道路全黑、建筑穿模、空中悬浮方块、人物没用 web 版人物、NPC 大小不对、NPC 卡着不动」。
+
+### 11.1 根因与修复
+
+| 反馈项 | 根因（已核验） | 修复 |
+|---|---|---|
+| 树干与树冠脱开 | 叶片卡片网格以**底边**为原点，簇偏移 0.9s 全部加在树干顶之上，中间留出空隙 | `_crossed_card_mesh` 改为以簇中心为原点（y 从 `-h/2` 到 `+h/2`） |
+| 分枝像三条腿 | 分枝圆柱中心放在 `(cos a, sin a)` 偏移处，但 `Basis(UP,a)*Basis(FORWARD,0.72)` 把 Y 轴倒向 `-sin a`，方向与偏移相反，分枝横穿树干 | 改为 `attach + axis * (branch_len * 0.5)`，`axis = basis.y.normalized()` |
+| 道路全黑 | ① `_merge_boxes` 的 ArrayMesh 缺 `ARRAY_TANGENT`，而材质开了法线贴图；② 夜间环境光直接用近黑天空色 | 补每顶点切线；环境光改 `sky.lerp(Color(0.62,0.68,0.82), 0.55)`，夜间 ambient 0.85 |
+| 建筑穿模 | 古镇民居/园林道具/店铺模型用估算方框 + 随机斜放，框小于模型实际占地 | 全部改 `Assets.measure()` 实测包围盒 + 仅 0/90/180/270° 朝向 + 包围盒中心对齐格点；街道立面与骑楼分段生成 |
+| 空中悬浮方块 | 车站 y=13~15 雨棚无支撑；`_generate_street_fronts` 在 y=5.7 加了一条无支撑横梁 | 雨棚补 6 根立柱落地；删除该横梁，立柱/檐梁限制在骑楼段之外 |
+| 人物不是 web 版人物 | `instance_model(..., "plaster")` 无条件覆盖角色 albedo/normal；且 FBX→GLB 后材质 `transparency=ALPHA_SCISSOR` + `albedo alpha=0` 把整张网格裁掉 | 人物/动物传 `pbr_set=""`；新增 `sanitize_materials()` 强制不透明 + alpha=1 |
+| NPC 尺寸不对 | `_sync_real_human/_critter` 每帧用未缩放 basis 覆盖 transform，丢弃 `instance_model` 设好的缩放（实测人物高 4.84m） | 在 `_human_nodes`/`_critter_nodes` 存 `scale` 并在同步时 `.scaled(...)`；复测人物 1.62m、动物 1.50m |
+| NPC 卡着不动 | ① 避让用 `Placement.is_free()`，把 `reserved`（道路/步行街廊道）也当阻挡；② 店主站位 `SHOP_X_OFFSET=10.1` 落在店铺占位框体内；③ 被建筑挡住时原地顶墙 | 新增 `is_free_actor()` 只避让 `occupied`；新增 `DOOR_X=5.6`；被挡时跳过当前路点 |
+| 人物 T-pose（两轮） | ① 片段 `loop_mode` 全为 NONE，播完回 rest；② GLB 内 `Armature\|*` 那套片段手臂旋转轨道只有 1 个关键帧且等于绑定姿势（退化片段），被按列表顺序优先选中 | 强制 `LOOP_LINEAR`；新增 `_clip_is_real()`（≥3 条旋转轨道含 ≥2 关键帧）+ `_armature_name()` 前缀优先 + 性别过滤 |
+| 车辆开进步行街 | 车流路网包含 0.0 线（x=0 是步行街廊道、z=0 穿中心广场） | 路网排除 `abs(line) <= 0.01` |
+
+### 11.2 本轮追加的视觉缺陷（截图复核发现）
+
+| 缺陷 | 根因 | 修复 |
+|---|---|---|
+| 路面/铺装纹理被拉成条纹 | `_merge_boxes` 完全没有 `ARRAY_TEX_UV`；`PlaneMesh`/`CylinderMesh` 自带的 0..1 UV 在 14m×180m 的步行街铺装上长宽比悬殊 | 全部地面网格改用**世界空间 UV（米 / tile）**：`GRASS_TILE=5`、`ROAD_TILE=5`、`PLAZA_TILE=4`、`WALL_TILE=3`、`PAVING_TILE=3` |
+| 草地整片消失 | 自建 quad 的三角形绕序 `(v1-v0)×(v2-v0)` 指向 `-Y`，被背面剔除 | 索引改 `[0,1,2,0,2,3]`；base/plaza 材质 `cull_mode = CULL_DISABLED` 兜底 |
+| 草地荧光绿 / 墨绿 | 正午 `ambient=1.0 + sun=1.3` 把无 roughness 贴图的草地照到过曝 | 正午降到 `ambient=0.66 / sun=1.15`，晨间 `0.62 / 1.0`；草地 tint `(0.84,0.90,0.80)` |
+| 骑楼屋檐像一整块石板 | 瓦顶与柱/梁共用 `_stone_mat()`（石板贴图），且 `BoxMesh` 每面 0..1 UV 在 3.4m×85m 面上严重各向异性 | 新增 `ArcadeRoofs` MultiMesh + `grey_roof` PBR；`pedestrian`/`city`/`scenery` 的 BoxMesh 材质统一改**世界坐标三平面投影**（`uv1_triplanar` + `uv1_world_triplanar`） |
+| 树冠稀疏像散点 | 叶簇只有 5 个、卡片两向正交、`alpha_scissor_threshold=0.38` 裁掉大量半透明叶缘 | 叶簇扩到 9 个（上下两层）、卡片改三向 0/60/120°、尺寸 2.9×2.4 → 3.2×2.7、阈值 0.38 → 0.22、`DIFFUSE_LAMBERT_WRAP` 让背光叶面有亮度 |
+| 鸟/狐完全静止 | `animal_bird` / `animal_fox` 的片段只有 1~2 条骨骼轨道有多个关键帧，过不了「真动画」判定 | `_play_cached_anim` 在 `valid` 为空时退回全部可用片段；复测 12/12 动物都在播动画 |
+
+### 11.3 验收数据（2026-12-05）
+
+- 引擎导入零错误；主场景与导出包运行零 ERROR/SCRIPT/Parse。
+- 冻结编号 **23/23 = 100%**。
+- 基准（2560×1440，360 帧）：`DC=304`、`frame_ms=13.89`、`fps=72.0`（vsync 上限）、`primitives=477322`、`occupied=1666`、`reserved=872`。
+- 几何审计：20/20 人物 90 帧内位移（max_delta 1.58m）；人物 AABB 高 1.62m、动物 1.50m；`TreeTrunks` top 3.44 与 `Leaf*` bottom 1.33~1.38 重叠；悬空构件仅 `Windmill_Blades` 与 `Barn_Window`（正常附属）。
+- 生成量：`infill_blocks=13`、`real_ancient_houses=43`、`real_shops=45`、`real_props=9`、`card_trees=428`、`leaf_instances=[1449,756,756,891]`、`real_humans=20`、`real_animals=12`、`Landmarks=10/10`。
+- 导出 `build/Town.app` 263MB Universal（x86_64 + arm64），导出包 180 帧启动零错误。
+- 近景截图目视（`proof/close_people.png` / `close_tree.png` / `close_road.png`）：人物行走姿态自然无 T-pose、石板砖缝清晰、骑楼瓦顶有瓦片纹理、草地自然草绿、树冠饱满且与树干相连。
+
+### 11.4 未闭合
+
+- Q3 Developer ID 签名与公证未闭合（当前为 Godot 模板自带签名）。
+- 第一人称 GUI 鼠标捕获仍需实机目视。
+- 人物贴图为 GLB 自带低分辨率贴图，近景偏糊（受源资产限制）。
 
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

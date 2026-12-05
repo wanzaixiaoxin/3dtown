@@ -490,4 +490,41 @@ Q3（Apple Developer ID）用户未回答，**不阻塞开发**：导出用 ad-h
 
 交付物：`build/Town.app`（189MB，Universal x86_64+arm64，ad-hoc 签名，启动 120 帧零错误）。
 
+## 16. 缺陷收口与视觉纠偏（2026-12-05）
+
+完整根因表见 `GODOT_GAP_ANALYSIS.md` 第 11 章。本章只记录对**冻结规格**产生影响的改动。
+
+### 16.1 新增/变更的冻结项
+
+| 编号 | 内容 |
+|---|---|
+| GF11 | 地面网格统一**世界空间 UV**（米 / tile）：`GRASS_TILE=5`、`ROAD_TILE=5`、`PLAZA_TILE=4`、`WALL_TILE=3`、`PAVING_TILE=3`。不再使用 `PlaneMesh`/`CylinderMesh` 的 0..1 UV，材质 `uv1_scale` 恒为 1 |
+| GF12 | 所有 `BoxMesh` MultiMesh 材质改**世界坐标三平面投影**（`uv1_triplanar` + `uv1_world_triplanar`）：`pedestrian._stone_mat` 0.6、`pedestrian._roof_mat` 0.45、`city._pbr` 0.35、`scenery._mat` 0.5 |
+| GF13 | 树冠规格：9 叶簇（上下两层）、卡片三向 0/60/120°、3.2×2.7、`alpha_scissor_threshold=0.22`、`DIFFUSE_LAMBERT_WRAP` |
+| GF14 | 骑楼瓦顶拆分为独立 `ArcadeRoofs` MultiMesh（`grey_roof` PBR），不再与柱/梁共用石板材质 |
+
+### 16.2 时辰能量调整
+
+| 时辰 | ambient | sun | 说明 |
+|---|---|---|---|
+| morning | 0.85 → **0.62** | 1.05 → **1.00** | 草地过曝 |
+| noon | 1.00 → **0.66** | 1.30 → **1.15** | 无 roughness 贴图的草地在 1.0/1.3 下变荧光绿 |
+| afternoon | 0.72（不变） | 0.90（不变） | — |
+| night | 0.85（不变） | 0.45（不变） | 环境光改色后路面不再全黑 |
+
+### 16.3 最终基准（2560×1440，360 帧）
+
+```json
+{
+  "draw_calls": 304,
+  "fps": 72.0,
+  "frame_ms": 13.8889,
+  "primitives": 477322,
+  "assets": {"instances": 129, "models": 27, "textures": 25, "hdri": 1, "enhanced": 115},
+  "placement": {"occupied": 1666, "reserved": 872}
+}
+```
+
+交付物：`build/Town.app`（263MB，Universal x86_64+arm64，启动 180 帧零错误）。冻结编号 23/23 = 100%。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

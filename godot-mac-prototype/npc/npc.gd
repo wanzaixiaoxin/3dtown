@@ -23,6 +23,9 @@ const ANIMAL_TARGET_H: Array[float] = [1.50, 1.10, 1.00, 1.80, 0.45, 0.60, 0.35]
 const HIDDEN: float = 0.0001
 const MAX_DELTA: float = 0.05
 const PARTS_PER_CRITTER: int = 6
+# 店门口站位：必须在店铺占位框（x 7.1~12.9）之外的街面上，
+# 旧值 SHOP_X_OFFSET=10.1 落在店铺体内，店主一出生就被占位判定卡死。
+const DOOR_X: float = 5.6
 
 # 四城门（与网页版 town.config.json 一致）
 const GATES = [
@@ -58,6 +61,8 @@ var _spawn_timer: float = 0.0
 # 索引 -> {node, file, offset, scale}；offset 为 GLB 底部对齐补偿
 var _human_nodes: Dictionary = {}
 var _critter_nodes: Dictionary = {}
+# AnimationPlayer 实例 id -> {idle, walk}，避免每帧遍历 44 个片段
+var _anim_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -86,16 +91,18 @@ func _build_real_npcs() -> void:
 		var h: Dictionary = _humans[i]
 		var file: String = Assets.HUMAN_MODELS[rng.randi_range(0, Assets.HUMAN_MODELS.size() - 1)]
 		var target_h: float = 1.72 * float(h["scale"])
+		# pbr_set 传空：人物必须保留 GLB 自带贴图与配色，
+		# 旧实现传 "plaster" 会把角色 albedo 覆盖成米色墙面、normal 换成墙面法线。
 		var node: Node3D = Assets.instance_model(file, _real_humans,
 			Vector3(float(h["pos"].x), Config.GROUND_Y, float(h["pos"].y)),
-			float(h["yaw"]), target_h, "plaster")
+			float(h["yaw"]), target_h, "")
 		if node == null:
 			continue
 		node.name = "RealHuman_%d" % i
 		var s: float = target_h / maxf(Assets.native_height(file), 0.001)
-		var off: float = (Assets.native_center_y(file) - Assets.native_height(file) * 0.5) * s
+		var off: float = Assets.native_min_y(file) * s
 		var ap: AnimationPlayer = node.find_child("AnimationPlayer", true, false) as AnimationPlayer
-		_human_nodes[i] = {"node": node, "file": file, "offset": off, "anim": ap}
+		_human_nodes[i] = {"node": node, "file": file, "offset": off, "anim": ap, "scale": s}
 		_play_cached_anim(ap, false)
 
 	for idx in range(_critters.size()):
@@ -109,40 +116,117 @@ func _build_real_npcs() -> void:
 		var ah: float = ANIMAL_TARGET_H[pick] * float(c["scale"])
 		var anode: Node3D = Assets.instance_model(afile, _real_animals,
 			Vector3(float(c["pos"].x), Config.GROUND_Y, float(c["pos"].y)),
-			float(c["yaw"]), ah, "wood")
+			float(c["yaw"]), ah, "")
 		if anode == null:
 			continue
 		anode.name = "RealAnimal_%d" % idx
 		var ascale: float = ah / maxf(Assets.native_height(afile), 0.001)
-		var aoff: float = (Assets.native_center_y(afile) - Assets.native_height(afile) * 0.5) * ascale
+		var aoff: float = Assets.native_min_y(afile) * ascale
 		var aap: AnimationPlayer = anode.find_child("AnimationPlayer", true, false) as AnimationPlayer
-		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap}
+		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap, "scale": ascale}
 		_play_cached_anim(aap, false)
 	print("NPC real_humans=", _human_nodes.size(), " real_animals=", _critter_nodes.size())
 
 
 # GLB 自带 Idle/Walk/Run 动画（FBX 转换保留）；按移动状态切换，避免 T-pose 僵尸感
+# 关键：GLB 内有两套动画，Armature|* 那套手臂旋转轨道只有 1 个关键帧且等于绑定姿势，
+# 播了也还是 T-pose；只有 HumanArmature|Man_*/Female_* 才有真实关键帧。必须筛选。
+func _clip_is_real(an: Animation) -> bool:
+	if an == null:
+		return false
+	# 退化片段只有 1~2 条骨骼轨道有多个关键帧；真动画至少 3 条
+	var moving: int = 0
+	for t in range(an.get_track_count()):
+		if an.track_get_type(t) == Animation.TYPE_ROTATION_3D and an.track_get_key_count(t) >= 2:
+			moving += 1
+			if moving >= 3:
+				return true
+	return false
+
+# 骨架所属节点名（HumanArmature）。GLB 里真动画的片段名以它为前缀，
+# 退化的 Armature|* 片段不是，必须优先按前缀选。
+func _armature_name(ap: AnimationPlayer) -> String:
+	var root: Node = ap.get_node_or_null(ap.root_node)
+	if root == null:
+		return ""
+	var sk: Skeleton3D = root.find_child("Skeleton3D", true, false) as Skeleton3D
+	if sk == null or sk.get_parent() == null:
+		return ""
+	return str(sk.get_parent().name)
+
+func _anim_gender(ap: AnimationPlayer) -> String:
+	var root: Node = ap.get_node_or_null(ap.root_node)
+	if root == null:
+		return ""
+	var stack: Array = [root]
+	while not stack.is_empty():
+		var x: Node = stack.pop_back()
+		if x is MeshInstance3D and x.name.to_lower().contains("female"):
+			return "female"
+		for c in x.get_children():
+			stack.append(c)
+	return "male"
+
 func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
 	if ap == null:
 		return
-	var list: PackedStringArray = ap.get_animation_list()
-	if list.is_empty():
+	var key: int = ap.get_instance_id()
+	if not _anim_cache.has(key):
+		var valid: Array[String] = []
+		var fallback: Array[String] = []
+		var has_gender: bool = false
+		for a in ap.get_animation_list():
+			var low: String = a.to_lower()
+			if low.contains("death") or low.contains("armatureaction") or low.contains("plane"):
+				continue
+			fallback.append(a)
+			if not _clip_is_real(ap.get_animation(a)):
+				continue
+			valid.append(a)
+			if low.contains("man_") or low.contains("female_"):
+				has_gender = true
+		# animal_bird / animal_fox 的片段只有 1~2 条骨骼轨道有多个关键帧，
+		# 过不了「真动画」判定 → 角色完全静止。动物退而求其次用任意可用片段。
+		if valid.is_empty():
+			valid = fallback
+		var gender: String = _anim_gender(ap) if has_gender else ""
+		var arm: String = _armature_name(ap)
+		var idle: String = ""
+		var walk: String = ""
+		var run: String = ""
+		# 两轮：先只认「片段名前缀 = 骨架节点名」的真动画，再退回通用有效片段
+		for pass_index in range(2):
+			for a in valid:
+				var low2: String = a.to_lower()
+				if pass_index == 0 and (arm == "" or not a.begins_with(arm + "|")):
+					continue
+				if gender == "female" and not low2.contains("female"):
+					continue
+				if gender == "male" and low2.contains("female"):
+					continue
+				if idle == "" and low2.contains("idle"):
+					idle = a
+				if walk == "" and low2.contains("walk"):
+					walk = a
+				if run == "" and low2.contains("run"):
+					run = a
+			if idle != "":
+				break
+		if walk == "":
+			walk = run
+		if idle == "" and not valid.is_empty():
+			idle = valid[0]
+		_anim_cache[key] = {"idle": idle, "walk": walk}
+		print("NPC anim model=", ap.get_node_or_null(ap.root_node).name if ap.get_node_or_null(ap.root_node) != null else "?",
+			" gender=", gender, " valid=", valid.size(), " idle=", idle, " walk=", walk)
+	var entry: Dictionary = _anim_cache[key]
+	var target: String = str(entry["walk"]) if (moving and str(entry["walk"]) != "") else str(entry["idle"])
+	if target == "":
 		return
-	var idle: String = ""
-	var walk: String = ""
-	for a in list:
-		var low: String = a.to_lower()
-		if low.contains("death"):
-			continue
-		if low.contains("idle") and idle.is_empty():
-			idle = a
-		if (low.contains("walk") or low.contains("run")) and walk.is_empty():
-			walk = a
-	var target: String = walk if (moving and not walk.is_empty()) else idle
-	if target.is_empty():
-		target = list[0]
-	# 只在目标动画变化时播放：若用 is_playing 做条件，非循环动画结束后每帧重播，
-	# 会把骨骼永久钉在第 0 帧（T-pose）
+	# FBX 转出的片段 loop_mode 全是 NONE，播完骨骼回 rest 姿势。强制循环。
+	var an: Animation = ap.get_animation(target)
+	if an != null and an.loop_mode == Animation.LOOP_NONE:
+		an.loop_mode = Animation.LOOP_LINEAR
 	if ap.current_animation != target:
 		ap.play(target)
 
@@ -159,12 +243,16 @@ func _sync_real_human(h: Dictionary, info: Dictionary) -> void:
 	var pos: Vector2 = h["pos"]
 	var yaw: float = float(h["yaw"])
 	var s: float = float(h["scale"])
+	var model_s: float = float(info.get("scale", 1.0))
 	var bob: float = 0.0
 	var sway: float = 0.0
 	if bool(h["moving"]):
 		bob = absf(sin(_time * 7.0 + float(h["phase"]))) * 0.045 * s
 		sway = sin(_time * 7.0 + float(h["phase"])) * 0.035
-	var basis: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, sway)
+	# 必须带上模型缩放：旧实现每帧用未缩放 basis 覆盖 transform，
+	# instance_model 设好的缩放被丢弃，人物以 4.84m 原生高度渲染（巨人）。
+	var basis: Basis = (Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, sway)).scaled(
+		Vector3(model_s, model_s, model_s))
 	node.transform = Transform3D(basis, Vector3(
 		pos.x, Config.GROUND_Y - float(info["offset"]) + bob, pos.y))
 
@@ -178,7 +266,9 @@ func _sync_real_critter(c: Dictionary, info: Dictionary, idx: int) -> void:
 	var bob: float = 0.0
 	if bool(c["moving"]):
 		bob = absf(sin(_time * 8.0 + float(c["phase"]))) * 0.025
-	node.transform = Transform3D(Basis(Vector3.UP, float(c["yaw"])),
+	var cs: float = float(info.get("scale", 1.0))
+	node.transform = Transform3D(
+		Basis(Vector3.UP, float(c["yaw"])).scaled(Vector3(cs, cs, cs)),
 		Vector3(pos.x, Config.GROUND_Y - float(info["offset"]) + bob, pos.y))
 
 
@@ -287,7 +377,7 @@ func _set_flow_route(h: Dictionary, index: int) -> void:
 	var exit_i: int = (gi + 2 + index % 2) % GATES.size()
 	var start: Vector2 = _gate_in(gi, 6.0)
 	var shop: Vector2 = Vector2(
-		Config.SHOP_X_OFFSET if index % 2 == 0 else -Config.SHOP_X_OFFSET,
+		DOOR_X if index % 2 == 0 else -DOOR_X,
 		_street_z(2 + (index * 3) % maxi(Config.SHOP_Z_POSITIONS - 4, 1)),
 	)
 	h["pos"] = start
@@ -309,7 +399,7 @@ func _build_humans() -> void:
 			# 店主：店铺门口小幅走动，朝向步行街
 			var slot: int = int(round(float(i + 1) * float(Config.SHOP_Z_POSITIONS) / float(keeper_n + 1)))
 			var z: float = _street_z(slot)
-			var x: float = Config.SHOP_X_OFFSET if i % 2 == 0 else -Config.SHOP_X_OFFSET
+			var x: float = DOOR_X if i % 2 == 0 else -DOOR_X
 			var door: Vector2 = Vector2(x, z)
 			var yaw: float = -PI * 0.5 if x > 0.0 else PI * 0.5
 			_add_human("keeper", true, door, [door + Vector2(-1.0, -0.5), door + Vector2(1.0, 0.5)],
@@ -422,23 +512,27 @@ func _move_human(h: Dictionary, dt: float, index: int) -> void:
 		return
 	var dir: Vector2 = to / dist
 	var next_pos: Vector2 = h["pos"] + dir * step
-	# 占位避障：若前方落在建筑/水域内，先试道路 X/Z 轴绕行，再回退
+	# 占位避障：只避让建筑/树/店铺（occupied），道路与步行街廊道（reserved）可以走。
+	# 旧实现用 is_free 会把 reserved 也算成阻挡，步行街上的 NPC 全部原地卡死。
 	var body_box: AABB = Placement.box_at(
 		Vector3(next_pos.x, Config.GROUND_Y + 0.9, next_pos.y),
 		Vector3(0.7, 1.8, 0.7))
-	if not Placement.is_free(body_box):
+	if not Placement.is_free_actor(body_box):
 		var axis_x: Vector2 = h["pos"] + Vector2(dir.x * step, 0.0)
 		var axis_z: Vector2 = h["pos"] + Vector2(0.0, dir.y * step)
-		if Placement.is_free(Placement.box_at(
+		if Placement.is_free_actor(Placement.box_at(
 				Vector3(axis_x.x, Config.GROUND_Y + 0.9, axis_x.y),
 				Vector3(0.7, 1.8, 0.7))):
 			next_pos = axis_x
-		elif Placement.is_free(Placement.box_at(
+		elif Placement.is_free_actor(Placement.box_at(
 				Vector3(axis_z.x, Config.GROUND_Y + 0.9, axis_z.y),
 				Vector3(0.7, 1.8, 0.7))):
 			next_pos = axis_z
 		else:
-			next_pos = h["pos"]
+			# 被建筑挡住：跳过当前路点，避免永久顶墙
+			h["wp"] = (int(h["wp"]) + 1) % wps.size()
+			h["moving"] = false
+			return
 	h["pos"] = next_pos
 	h["yaw"] = atan2(dir.x, dir.y)
 	h["moving"] = true
@@ -465,7 +559,7 @@ func _move_critter(c: Dictionary, dt: float) -> void:
 	var animal_box: AABB = Placement.box_at(
 		Vector3(next_pos.x, Config.GROUND_Y + 0.4, next_pos.y),
 		Vector3(0.9, 0.8, 1.3))
-	if not Placement.is_free(animal_box):
+	if not Placement.is_free_actor(animal_box):
 		# 撞到占位就换一个随机目标，不穿模
 		var offset: Vector2 = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
 		if offset.length() < 0.001:

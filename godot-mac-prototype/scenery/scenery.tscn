@@ -24,9 +24,13 @@ script = ExtResource("1_scn")
 [node name="TreeBranches" type="MultiMeshInstance3D" parent="."]
 
 [node name="LeafGreen" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0
 
 [node name="LeafDark" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0
 
 [node name="LeafAutumn" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0
 
 [node name="LeafBlossom" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0

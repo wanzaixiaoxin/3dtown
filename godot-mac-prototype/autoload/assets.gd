@@ -26,8 +26,10 @@ const PBR_SETS: Dictionary = {
 	"cedar_bark":    {"color": "chinese_cedar_bark_color.jpg", "normal": "chinese_cedar_bark_normal.jpg", "rough": "chinese_cedar_bark_roughness.jpg"},
 	"mossy_brick":   {"color": "brick_moss_001_color.jpg", "normal": "brick_moss_001_normal.jpg", "rough": "brick_moss_001_roughness.jpg"},
 	"granite_tile":  {"color": "granite_tile_02_color.jpg", "normal": "granite_tile_02_normal.jpg", "rough": "granite_tile_02_roughness.jpg"},
-	# web 版 materials.js 的程序化草地（grassTexture(60)）
-	"grass": {"color": "grass_card.png"},
+	# web 版 materials.js 的 grassTexture(60) / woodTexture(66,40,26)
+	# 由 tools/generate_web_textures.py 按同一 Canvas 算法导出
+	"grass": {"color": "ground_grass.png"},
+	"web_trunk": {"color": "trunk_wood.png"},
 }
 
 # 4 时辰 HDRI（网页版 textures.js 口径）
@@ -107,6 +109,7 @@ var _mat_cache: Dictionary = {}
 var _hdri_cache: Dictionary = {}
 var _model_cache: Dictionary = {}
 var _enhanced_cache: Dictionary = {}
+var _measure_cache: Dictionary = {}
 var _instance_count: int = 0
 
 func _ready() -> void:
@@ -172,14 +175,61 @@ func has_model(file: String) -> bool:
 	return ResourceLoader.exists(MODEL_DIR + file)
 
 func native_height(file: String) -> float:
+	# 运行时实测优先：MODEL_SPEC 是探针按「未乘节点缩放」的粗值，
+	# 人物/动物 FBX 根节点带缩放，静态表会让 NPC 尺寸整体偏差。
+	var box: AABB = measure(file)
+	if box.size.y > 0.0001:
+		return box.size.y
 	if not MODEL_SPEC.has(file):
 		return 1.0
 	return float((MODEL_SPEC[file] as Array)[0])
 
 func native_center_y(file: String) -> float:
+	var box: AABB = measure(file)
+	if box.size.y > 0.0001:
+		return box.position.y + box.size.y * 0.5
 	if not MODEL_SPEC.has(file):
 		return 0.5
 	return float((MODEL_SPEC[file] as Array)[1])
+
+# 模型本地包围盒（已累乘子节点 transform）。骨架模型取绑定姿势 AABB。
+func measure(file: String) -> AABB:
+	if _measure_cache.has(file):
+		return _measure_cache[file] as AABB
+	var scene: PackedScene = model(file)
+	if scene == null:
+		_measure_cache[file] = AABB()
+		return AABB()
+	var node: Node3D = scene.instantiate() as Node3D
+	var box: AABB = AABB()
+	var found: bool = false
+	var stack: Array = [[node, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var n: Node = item[0]
+		var t: Transform3D = item[1]
+		if n is Node3D:
+			t = t * (n as Node3D).transform
+		if n is MeshInstance3D:
+			var mi: MeshInstance3D = n as MeshInstance3D
+			if mi.mesh != null:
+				var b: AABB = t * mi.mesh.get_aabb()
+				box = b if not found else box.merge(b)
+				found = true
+		for c in n.get_children():
+			stack.append([c, t])
+	node.free()
+	if not found:
+		box = AABB()
+	_measure_cache[file] = box
+	return box
+
+# 模型本地最低点（乘缩放前）。用于把底面精确贴到地面。
+func native_min_y(file: String) -> float:
+	var box: AABB = measure(file)
+	if box.size.y > 0.0001:
+		return box.position.y
+	return native_center_y(file) - native_height(file) * 0.5
 
 # 实例化 GLB，按目标高度自动缩放，并把网格底部对齐到 pos.y。
 # target_h <= 0 时按原生尺寸（scale=1）。返回 null 表示模型缺失。
@@ -194,16 +244,45 @@ func instance_model(file: String, parent: Node, pos: Vector3, yaw: float = 0.0,
 	var s: float = 1.0
 	if target_h > 0.0:
 		s = target_h / maxf(native_height(file), 0.001)
-	# AABB.position 是最小角点：mesh 本地最低点 = center_y - native_h/2。
-	# 减去该值再乘缩放，才能让模型底面精确落在 pos.y（fox 等中心为负的模型尤其关键）。
-	var min_y: float = native_center_y(file) - native_height(file) * 0.5
+	# 底面贴地：减去本地最低点×缩放（fox 等原点在中心的模型尤其关键）
+	var min_y: float = native_min_y(file)
 	node.transform = Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s)),
 		pos - Vector3(0.0, min_y * s, 0.0))
 	if pbr_set != "":
 		enhance_model(node, pbr_set)
+	# FBX→GLB 转换后人物/动物材质的 transparency=ALPHA_SCISSOR 且 albedo alpha=0，
+	# 整张网格被 alpha 裁掉 → 角色完全不可见。统一修正为不透明。
+	sanitize_materials(node)
 	parent.add_child(node)
 	_instance_count += 1
 	return node
+
+# 修正无贴图材质的透明状态：alpha=0 + ALPHA_SCISSOR 会让模型整体消失
+func sanitize_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		var mesh: Mesh = mi.mesh
+		if mesh != null:
+			for i in range(mesh.get_surface_count()):
+				var src: Material = mesh.surface_get_material(i)
+				if not (src is StandardMaterial3D):
+					continue
+				var sm: StandardMaterial3D = src as StandardMaterial3D
+				if sm.albedo_texture != null:
+					continue
+				if sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and sm.albedo_color.a > 0.99:
+					continue
+				var key: String = "fix_%d" % sm.get_instance_id()
+				var fixed: Material = _enhanced_cache.get(key) as Material
+				if fixed == null:
+					var d: StandardMaterial3D = sm.duplicate() as StandardMaterial3D
+					d.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					d.albedo_color = Color(d.albedo_color.r, d.albedo_color.g, d.albedo_color.b, 1.0)
+					_enhanced_cache[key] = d
+					fixed = d
+				mi.set_surface_override_material(i, fixed)
+	for child in node.get_children():
+		sanitize_materials(child)
 
 # 给 GLB 原有材质补 normal/roughness 贴图，保留原 albedo 配色与多材质分区。
 # 按 (材质 id, set_name) 缓存，避免 40 个人物各自复制材质。
@@ -226,12 +305,19 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D, set_
 				var src: Material = mesh.surface_get_material(i)
 				if not (src is StandardMaterial3D):
 					continue
+				# 自带贴图的材质一律不动：人物/动物/带贴图建筑必须保留原配色，
+				# 旧实现无条件覆盖 albedo，把角色刷成米色墙面。
+				if (src as StandardMaterial3D).albedo_texture != null:
+					continue
 				var ck: String = "%d_%s" % [src.get_instance_id(), set_name]
 				var enhanced: Material = null
 				if _enhanced_cache.has(ck):
 					enhanced = _enhanced_cache[ck] as Material
 				else:
 					var sm: StandardMaterial3D = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+					# 无贴图材质强制不透明：alpha=0 + ALPHA_SCISSOR 会让模型整体消失
+					sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					sm.albedo_color = Color(sm.albedo_color.r, sm.albedo_color.g, sm.albedo_color.b, 1.0)
 					# web 版 paintUntexturedBuildings：无贴图白模按用途上真实墙面/木纹
 					if set_name == "plaster":
 						var wall_tex: Texture2D = texture("beige_wall_001_color.jpg")

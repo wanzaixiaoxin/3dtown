@@ -116,12 +116,14 @@ const SHOP_X_OFFSET: float = 10.1
 # night_amount 0=白天 1=深夜；ambient/sun 为能量系数
 const TIME_PRESETS: Dictionary = {
 	"morning": {
-		"sky": Color(0.42, 0.52, 0.68, 1.0), "ambient": 0.85, "sun": 1.05,
+		"sky": Color(0.42, 0.52, 0.68, 1.0), "ambient": 0.62, "sun": 1.0,
 		"sun_color": Color(1.0, 0.86, 0.70, 1.0), "fog": Color(0.58, 0.64, 0.70, 1.0),
-		"exposure": 1.05, "night": 0.0, "sun_rotation": Vector3(-28.0, -35.0, 0.0),
+		"exposure": 1.0, "night": 0.0, "sun_rotation": Vector3(-28.0, -35.0, 0.0),
 	},
 	"noon": {
-		"sky": Color(0.46, 0.62, 0.80, 1.0), "ambient": 1.0, "sun": 1.3,
+		# ambient 1.0 + sun 1.3 会把无 roughness 贴图的草地照成荧光绿；
+		# 压到 0.66 / 1.15 后草地与石板亮度才落在同一档。
+		"sky": Color(0.46, 0.62, 0.80, 1.0), "ambient": 0.66, "sun": 1.15,
 		"sun_color": Color(1.0, 0.97, 0.90, 1.0), "fog": Color(0.66, 0.72, 0.78, 1.0),
 		"exposure": 1.0, "night": 0.0, "sun_rotation": Vector3(-62.0, -20.0, 0.0),
 	},
@@ -131,7 +133,7 @@ const TIME_PRESETS: Dictionary = {
 		"exposure": 1.02, "night": 0.35, "sun_rotation": Vector3(-18.0, 40.0, 0.0),
 	},
 	"night": {
-		"sky": Color(0.035, 0.045, 0.075, 1.0), "ambient": 0.35, "sun": 0.40,
+		"sky": Color(0.035, 0.045, 0.075, 1.0), "ambient": 0.85, "sun": 0.45,
 		"sun_color": Color(0.60, 0.70, 0.92, 1.0), "fog": Color(0.08, 0.10, 0.16, 1.0),
 		"exposure": 1.18, "night": 1.0, "sun_rotation": Vector3(-48.0, -35.0, 0.0),
 	},

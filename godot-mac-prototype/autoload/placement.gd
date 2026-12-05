@@ -71,6 +71,17 @@ func is_free(box: AABB, ignore_tag: String = "") -> bool:
 					return false
 	return true
 
+# 行人/动物专用：只避让 occupied（建筑/树/店铺），忽略 reserved（道路/广场/步行街廊道）。
+# 旧实现用 is_free 让 NPC 也避开道路，步行街与路网上的 NPC 会被永久卡死。
+func is_free_actor(box: AABB) -> bool:
+	for cell in _cells(box):
+		if not _occupied.has(cell):
+			continue
+		for entry in _occupied[cell] as Array:
+			if box.intersects((entry as Dictionary)["box"] as AABB):
+				return false
+	return true
+
 # 在 pos 附近找一个不碰撞的位置；找不到返回 Vector3(p.x, -1000.0, p.z) 供调用方隐藏
 func find_nearest_free(pos: Vector3, box_size: Vector3, ignore_tag: String = "") -> Vector3:
 	var base: AABB = AABB(pos - box_size * 0.5, box_size)
