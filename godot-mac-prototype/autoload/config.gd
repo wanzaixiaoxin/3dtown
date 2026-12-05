@@ -272,6 +272,55 @@ const TIME_PRESETS: Dictionary = {
 	},
 }
 
+# ---------- 天空 ----------
+# 程序化 sky shader 参数（lights.gd 的 SKY_SHADER）。
+# 与 TIME_PRESETS 分离：时辰只管光照能量/色温/雾，天空单独管云与霞，互不污染。
+# zenith/horizon/ground = 天顶/地平线/地平线下基色；cloud_light/dark = 云的受光/背光面；
+# cloud_amount = 云量 0..1（越大越阴）；glow_amount = 地平线霞光；star_amount = 星点强度。
+const SKY_PRESETS: Dictionary = {
+	"morning": {
+		# 朝霞：蓝紫天顶 + 橙粉地平线 + 粉橙云，霞光朝太阳
+		"zenith": Color(0.30, 0.42, 0.68, 1.0), "horizon": Color(0.98, 0.60, 0.38, 1.0),
+		"ground": Color(0.60, 0.50, 0.46, 1.0),
+		"cloud_light": Color(1.0, 0.80, 0.64, 1.0), "cloud_dark": Color(0.70, 0.44, 0.44, 1.0),
+		"glow": Color(1.0, 0.55, 0.30, 1.0), "glow_amount": 0.55,
+		"cloud_amount": 0.68, "star_amount": 0.0,
+	},
+	"noon": {
+		# 晴：蓝天 + 成片白云
+		"zenith": Color(0.20, 0.46, 0.84, 1.0), "horizon": Color(0.60, 0.78, 0.94, 1.0),
+		"ground": Color(0.56, 0.64, 0.70, 1.0),
+		"cloud_light": Color(0.99, 0.99, 1.0, 1.0), "cloud_dark": Color(0.70, 0.77, 0.86, 1.0),
+		"glow": Color(1.0, 0.93, 0.78, 1.0), "glow_amount": 0.10,
+		"cloud_amount": 0.60, "star_amount": 0.0,
+	},
+	"afternoon": {
+		# 晚霞：收敛紫红，天顶深蓝灰 + 橙金地平线 + 暖灰燃烧云；
+		# 避免旧版大面积极艳粉紫（用户反馈过「早晚颜色过于艳丽」）。
+		"zenith": Color(0.20, 0.24, 0.38, 1.0), "horizon": Color(0.92, 0.48, 0.30, 1.0),
+		"ground": Color(0.48, 0.42, 0.40, 1.0),
+		"cloud_light": Color(0.96, 0.70, 0.50, 1.0), "cloud_dark": Color(0.48, 0.34, 0.34, 1.0),
+		"glow": Color(1.0, 0.48, 0.26, 1.0), "glow_amount": 0.48,
+		"cloud_amount": 0.70, "star_amount": 0.0,
+	},
+	"night": {
+		# 星空：深蓝黑夜空 + 稀疏薄云 + 星点（另有 Stars MultiMesh 亮星）
+		"zenith": Color(0.012, 0.022, 0.068, 1.0), "horizon": Color(0.045, 0.080, 0.16, 1.0),
+		"ground": Color(0.025, 0.035, 0.06, 1.0),
+		"cloud_light": Color(0.13, 0.16, 0.23, 1.0), "cloud_dark": Color(0.05, 0.06, 0.10, 1.0),
+		"glow": Color(0.28, 0.36, 0.58, 1.0), "glow_amount": 0.08,
+		"cloud_amount": 0.14, "star_amount": 1.0,
+	},
+	"rain": {
+		# 乌云密布：低明度灰云铺满全天，无霞光
+		"zenith": Color(0.19, 0.21, 0.24, 1.0), "horizon": Color(0.32, 0.34, 0.37, 1.0),
+		"ground": Color(0.30, 0.31, 0.33, 1.0),
+		"cloud_light": Color(0.26, 0.28, 0.31, 1.0), "cloud_dark": Color(0.11, 0.12, 0.14, 1.0),
+		"glow": Color(0.28, 0.30, 0.32, 1.0), "glow_amount": 0.0,
+		"cloud_amount": 1.0, "star_amount": 0.0,
+	},
+}
+
 # ---------- 天气 ----------
 const WEATHER_SUN_SCALE: float = 0.55
 const WEATHER_EXPOSURE_SCALE: float = 0.88

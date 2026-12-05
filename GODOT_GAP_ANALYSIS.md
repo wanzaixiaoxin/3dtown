@@ -647,4 +647,30 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 线性顶点色经 HDR tonemap 会显著提亮，深色必须取很低的线性值，不能照搬 sRGB 直觉。
 - 批量实例化的材质/网格必须缓存复用，否则 draw call 随实例数线性膨胀。
 
+## 第 20 章：五种天空形态——程序化 sky shader 与雾覆盖坑
+
+### 用户需求
+晴天蓝天白云、早上朝霞、傍晚晚霞、夜晚星空、雨天乌云密布。
+
+### 根因（探针实测）
+- 旧 HDRI panorama 采样出的实际是纯色渐变（无云/无霞/无星），参数给得再对也画不出云层。
+- 改为程序化 sky shader 后**画面仍不变**。用纯红 shader 探针定位：替换 shader 后建筑反射变红、天空仍是雾色 → 关键根因是 **Godot 4.7 的 `Environment.fog_sky_affect` 默认为 1**，深度雾把天空整片染成 `fog_light_color`（正午天空像素恰好等于 fog 0.56/0.64/0.72×255）。
+- 星空白方块来自两处：① sky shader 星点用 `floor(suv)` 整格加亮，改成格内 `smoothstep(0.20,0.01,length(fract(suv)-0.5))` 径向衰减成细圆点；② Stars MultiMesh 球半径 0.55/4 分段在 200m 外渲染成白方块，缩到 0.09/8 分段并把 emission 降到 0.55。
+
+### 修复（lights.gd + config.gd）
+- `_setup_environment()` 设 `_env.fog_sky_affect = 0.0`，雾只作用于地表几何，天空完全交给 sky shader。
+- 新增 `_sky_shader_code()`：渐变天色 + fbm 云层（天顶平面投影、带受光/背光面）+ 地平线朝太阳方向的霞光带 + 细星点。
+- 新增 `Config.SKY_PRESETS`（morning/noon/afternoon/night/rain 各一套天顶/地平线/云色/霞光/云量/星量），`_apply_time()` 只改 shader uniforms，不再动已调好的光照/雾物理参数；雨天强制覆盖 `rain`。
+- 晚霞收敛紫红饱和（用户之前反馈过「早晚颜色过于艳丽」）。
+- 新增验收脚本 `tools/capture_sky.gd/.tscn`，同机位拍五形态并打印 shader 参数。
+
+### 验收
+- 五张截图 `sky_noon/morning/afternoon/night/rain`：蓝天白云、朝霞、晚霞、星空、乌云密布全部可见，像素值各异（正午天顶 222/230/245、朝霞 231/195/182、晚霞 226/151/130、夜 6/11/27、雨 60/65/74）。
+- 冻结 43/43 覆盖 100%、自检无脚本错误、截图 FPS 150–236 / DC 400–495。
+
+### 经验教训
+- Godot 4.7 开深度雾后**必须显式把 `fog_sky_affect` 设为 0**，否则任何 sky shader 都会被雾吞掉；这是「参数正确但画面不变」类问题的首选排查点。
+- 定位渲染路径问题用纯色 shader 探针最快：看反射变化判断 shader 是否生效，看背景是否变化判断是否被后处理覆盖。
+- 星点用格 id 哈希时，必须对 `fract(uv)` 做格内形状衰减，直接整格加亮必成方块。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

@@ -16,6 +16,7 @@ const FOG_DEPTH_BEGIN: float = 38.0
 const FOG_DEPTH_END: float = 250.0
 
 var _env: Environment
+var _sky_mat: ShaderMaterial
 var _pool_mat: StandardMaterial3D
 var _rain_transforms: Array[Transform3D] = []
 var _rain_count: int = 0
@@ -37,12 +38,96 @@ func _ready() -> void:
 
 func _setup_environment() -> void:
 	_env = Environment.new()
-	_env.background_mode = Environment.BG_COLOR
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
 	_env.fog_enabled = GameState.fog_enabled
+	# Godot 4.7 默认 fog_sky_affect=1，深度雾会把天空整片染成雾色，
+	# 导致 sky shader 的蓝天白云/朝霞/晚霞全部看不见。设为 0 让雾只作用于地表几何。
+	_env.fog_sky_affect = 0.0
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# 程序化天空：旧的 HDRI panorama 实际采样出纯色（无云/无霞），
+	# 改为 sky shader 直接绘制渐变 + fbm 云层 + 地平线霞光 + 星点。
+	var shader: Shader = Shader.new()
+	shader.code = _sky_shader_code()
+	_sky_mat = ShaderMaterial.new()
+	_sky_mat.shader = shader
+	var sky_res: Sky = Sky.new()
+	sky_res.sky_material = _sky_mat
+	_env.sky = sky_res
+	_env.background_mode = Environment.BG_SKY
 	world_environment.environment = _env
+
+
+func _sky_shader_code() -> String:
+	var c: String = ""
+	c += "shader_type sky;\n"
+	c += "uniform vec3 zenith_color : source_color = vec3(0.2, 0.45, 0.8);\n"
+	c += "uniform vec3 horizon_color : source_color = vec3(0.6, 0.75, 0.9);\n"
+	c += "uniform vec3 ground_color : source_color = vec3(0.5, 0.55, 0.6);\n"
+	c += "uniform vec3 cloud_light : source_color = vec3(1.0, 1.0, 1.0);\n"
+	c += "uniform vec3 cloud_dark : source_color = vec3(0.7, 0.75, 0.82);\n"
+	c += "uniform vec3 glow_color : source_color = vec3(1.0, 0.7, 0.45);\n"
+	c += "uniform float cloud_amount = 0.55;\n"
+	c += "uniform float glow_amount = 0.2;\n"
+	c += "uniform float star_amount = 0.0;\n"
+	c += "uniform vec3 sun_dir = vec3(0.4, 0.3, -0.8);\n"
+	c += "float hash21(vec2 p) {\n"
+	c += "  vec3 q = fract(vec3(p.xyx) * 0.1031);\n"
+	c += "  q += dot(q, q.yzx + 33.33);\n"
+	c += "  return fract((q.x + q.y) * q.z);\n"
+	c += "}\n"
+	c += "float noise21(vec2 p) {\n"
+	c += "  vec2 i = floor(p); vec2 f = fract(p);\n"
+	c += "  f = f * f * (3.0 - 2.0 * f);\n"
+	c += "  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n"
+	c += "             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);\n"
+	c += "}\n"
+	c += "float fbm(vec2 p) {\n"
+	c += "  float v = 0.0; float a = 0.5;\n"
+	c += "  for (int i = 0; i < 4; i++) {\n"
+	c += "    v += a * noise21(p);\n"
+	c += "    p = p * 2.07 + vec2(1.7, 9.2);\n"
+	c += "    a *= 0.5;\n"
+	c += "  }\n"
+	c += "  return v;\n"
+	c += "}\n"
+	c += "void sky() {\n"
+	c += "  vec3 dir = normalize(EYEDIR);\n"
+	c += "  float h = dir.y;\n"
+	c += "  vec3 col = mix(horizon_color, zenith_color, smoothstep(0.0, 0.72, h));\n"
+	c += "  if (h < 0.0) col = mix(ground_color, horizon_color, smoothstep(-0.28, 0.0, h));\n"
+	c += "  // 地平线霞光：朝太阳方向聚拢，正午极弱\n"
+	c += "  vec2 sd = normalize(dir.xz + vec2(0.0001));\n"
+	c += "  vec2 ss = normalize(sun_dir.xz + vec2(0.0001));\n"
+	c += "  float sa = max(dot(sd, ss), 0.0);\n"
+	c += "  float band = pow(max(1.0 - abs(h) * 2.2, 0.0), 3.0);\n"
+	c += "  col += glow_color * glow_amount * band * (0.35 + 0.65 * sa);\n"
+	c += "  // fbm 云层：天顶平面投影，日出日落方向拉伸成透视\n"
+	c += "  if (h > 0.0 && cloud_amount > 0.001) {\n"
+	c += "    vec2 cuv = dir.xz / max(h + 0.22, 0.10);\n"
+	c += "    float n = fbm(cuv * 2.3);\n"
+	c += "    float edge = 0.78 - cloud_amount * 0.30;\n"
+	c += "    float cover = smoothstep(edge - 0.10, edge + 0.10, n);\n"
+	c += "    cover *= smoothstep(0.01, 0.16, h);\n"
+	c += "    float nx = fbm(cuv * 2.3 + vec2(0.08, 0.0));\n"
+	c += "    float lit = clamp(0.5 + (n - nx) * 4.0, 0.0, 1.0);\n"
+	c += "    vec3 cc = mix(cloud_dark, cloud_light, lit);\n"
+	c += "    col = mix(col, cc, cover * min(cloud_amount * 1.2, 1.0));\n"
+	c += "  }\n"
+	c += "  // 星点：夜空细星（另有 Stars MultiMesh 亮星）\n"
+	c += "  if (star_amount > 0.001 && h > 0.02) {\n"
+	c += "    float yaw = atan(dir.z, dir.x);\n"
+	c += "    vec2 suv = vec2(yaw * 42.0, asin(clamp(h, -1.0, 1.0)) * 68.0);\n"
+	c += "    vec2 gid = floor(suv);\n"
+	c += "    vec2 gf = fract(suv) - 0.5;\n"
+	# 关键：旧版整格加亮会渲染成大白方块；用格内径向衰减做成细小圆点。
+	c += "    float dot_shape = smoothstep(0.20, 0.01, length(gf));\n"
+	c += "    float st = step(0.992, hash21(gid)) * (0.35 + 0.45 * hash21(gid + 13.7)) * dot_shape;\n"
+	c += "    col += vec3(0.85, 0.90, 1.0) * st * star_amount;\n"
+	c += "  }\n"
+	c += "  COLOR = col;\n"
+	c += "}\n"
+	return c
 
 func _setup_moon() -> void:
 	moon.light_color = Color(0.60, 0.70, 0.92, 1.0)
@@ -96,10 +181,12 @@ func _setup_stars() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 99173
 	var mesh: SphereMesh = SphereMesh.new()
-	mesh.radius = 0.55
-	mesh.height = 0.55
-	mesh.radial_segments = 4
-	mesh.rings = 2
+	# 亮星只做点缀：半径 0.55+4 分段在 200m 外会渲染成刺眼白方块，
+	# 缩小到 0.09 并提高分段，配合 sky shader 的细星点形成层次。
+	mesh.radius = 0.09
+	mesh.height = 0.09
+	mesh.radial_segments = 8
+	mesh.rings = 4
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -120,7 +207,7 @@ func _setup_stars() -> void:
 	mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
 	mat.emission_enabled = true
 	mat.emission = Color(0.92, 0.95, 1.0, 1.0)
-	mat.emission_energy_multiplier = 1.0
+	mat.emission_energy_multiplier = 0.55
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	stars.material_override = mat
 	stars.visible = false
@@ -181,31 +268,23 @@ func _apply_time(preset: String) -> void:
 		return
 	_current_time = preset
 	var p: Dictionary = Config.TIME_PRESETS[preset]
-	var sky: Color = p["sky"] as Color
-	# HDRI 天空：4 时辰切换全景贴图，失败则退回纯色
-	# Godot 4 的 Sky 只接受 sky_material（ShaderMaterial），用内置 panorama shader
-	var hdri: Texture2D = Assets.hdri(preset)
-	if hdri != null:
-		var sky_res: Sky = Sky.new()
-		var shader: Shader = Shader.new()
-		var sky_code: String = ""
-		sky_code += "shader_type sky;\n"
-		sky_code += "uniform sampler2D panorama : source_color, filter_linear_mipmap;\n"
-		sky_code += "void sky() {\n"
-		sky_code += "  vec3 dir = normalize(EYEDIR);\n"
-		sky_code += "  vec2 uv = vec2(atan(dir.z, dir.x) / 6.2831853 + 0.5, asin(dir.y) / 3.1415927 + 0.5);\n"
-		sky_code += "  COLOR = texture(panorama, uv).rgb;\n"
-		sky_code += "}\n"
-		shader.code = sky_code
-		var sm: ShaderMaterial = ShaderMaterial.new()
-		sm.shader = shader
-		sm.set_shader_parameter("panorama", hdri)
-		sky_res.sky_material = sm
-		_env.sky = sky_res
-		_env.background_mode = Environment.BG_SKY
-	else:
-		_env.background_mode = Environment.BG_COLOR
-		_env.background_color = sky
+	# 天空按时辰选 SKY_PRESETS；雨天覆盖为乌云密布。
+	# 仅改 shader 参数，不动下面的光照/雾参数（上一轮已按物理调好）。
+	var sky_key: String = preset
+	if _current_weather == "rain":
+		sky_key = "rain"
+	elif not Config.SKY_PRESETS.has(sky_key):
+		sky_key = "noon"
+	var sp: Dictionary = Config.SKY_PRESETS[sky_key]
+	_sky_mat.set_shader_parameter("zenith_color", sp["zenith"])
+	_sky_mat.set_shader_parameter("horizon_color", sp["horizon"])
+	_sky_mat.set_shader_parameter("ground_color", sp["ground"])
+	_sky_mat.set_shader_parameter("cloud_light", sp["cloud_light"])
+	_sky_mat.set_shader_parameter("cloud_dark", sp["cloud_dark"])
+	_sky_mat.set_shader_parameter("glow_color", sp["glow"])
+	_sky_mat.set_shader_parameter("glow_amount", float(sp["glow_amount"]))
+	_sky_mat.set_shader_parameter("cloud_amount", float(sp["cloud_amount"]))
+	_sky_mat.set_shader_parameter("star_amount", float(sp["star_amount"]))
 	var ambient: float = float(p["ambient"])
 	var sun: float = float(p["sun"])
 	var sun_color: Color = p["sun_color"] as Color
@@ -213,6 +292,9 @@ func _apply_time(preset: String) -> void:
 	var exposure: float = float(p["exposure"])
 	var night: float = float(p["night"])
 	var sun_rotation: Vector3 = p["sun_rotation"] as Vector3
+	# 霞光方位：让太阳水平投影落在街尽头（+Z）附近，晨偏左、夕偏右，保证朝霞/晚霞可见。
+	var sun_yaw: float = deg_to_rad(sun_rotation.y)
+	_sky_mat.set_shader_parameter("sun_dir", Vector3(sin(sun_yaw), 0.0, cos(sun_yaw)).normalized())
 	var rainy: bool = _current_weather == "rain"
 	if rainy:
 		sun *= Config.WEATHER_SUN_SCALE
@@ -220,7 +302,7 @@ func _apply_time(preset: String) -> void:
 		ambient *= 0.9
 		fog_color = fog_color.lerp(Color(0.46, 0.50, 0.56, 1.0), 0.35)
 
-	_env.background_color = sky
+	_env.background_mode = Environment.BG_SKY
 	# 环境光不能直接用天空色：夜间天空接近纯黑，会把路面压成全黑。
 	# 关键：旧版固定 lerp 到冷蓝灰(0.62,0.68,0.82) 0.55，把正午粉墙/石板洗成冷灰。
 	# 改为按夜色浓度混合：白天环境光中性偏暖（保住材质本色），夜间才转冷蓝。
