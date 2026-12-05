@@ -235,29 +235,40 @@ const SHOP_CUSTOMER_X: float = 6.15
 const STREET_PAVING_HALF: float = 14.4
 
 # ---------- 时辰 ----------
-# night_amount 0=白天 1=深夜；ambient/sun 为能量系数
+# 物理口径（真实建筑在不同光照下的表现）：
+#   1) 太阳能量随高度角变化：正午最高、晨昏低、夜仅月光；
+#   2) 环境光随日照衰减：昼亮夜暗（旧版夜 ambient 0.85 > 昼 0.66 是反物理的，导致夜地面发白）；
+#   3) 色温：晨昏暖但收敛饱和（旧版夕 1.0/0.68/0.42 过橙，叠紫红天空染出紫红地面）；
+#   4) 雾：正午能见度最高、雾最淡（旧版正午雾色 0.66/0.72/0.78 把街景洗成灰白）；
+#   5) night=夜色浓度（0=昼 1=深夜），只驱动路灯/灯笼，不再让傍晚提前亮灯。
+# fog_density 为时辰雾密度，正午最低。
 const TIME_PRESETS: Dictionary = {
 	"morning": {
-		"sky": Color(0.42, 0.52, 0.68, 1.0), "ambient": 0.62, "sun": 1.0,
-		"sun_color": Color(1.0, 0.86, 0.70, 1.0), "fog": Color(0.58, 0.64, 0.70, 1.0),
-		"exposure": 1.0, "night": 0.0, "sun_rotation": Vector3(-28.0, -35.0, 0.0),
+		"sky": Color(0.44, 0.56, 0.72, 1.0), "ambient": 0.55, "sun": 0.78,
+		"sun_color": Color(1.0, 0.91, 0.80, 1.0), "fog": Color(0.55, 0.62, 0.70, 1.0),
+		"exposure": 0.98, "night": 0.0, "fog_density": 0.008,
+		"sun_rotation": Vector3(-30.0, -35.0, 0.0),
 	},
 	"noon": {
-		# ambient 1.0 + sun 1.3 会把无 roughness 贴图的草地照成荧光绿；
-		# 压到 0.66 / 1.15 后草地与石板亮度才落在同一档。
-		"sky": Color(0.46, 0.62, 0.80, 1.0), "ambient": 0.66, "sun": 1.15,
-		"sun_color": Color(1.0, 0.97, 0.90, 1.0), "fog": Color(0.66, 0.72, 0.78, 1.0),
-		"exposure": 1.0, "night": 0.0, "sun_rotation": Vector3(-62.0, -20.0, 0.0),
+		# 正午：太阳最高、中性白、雾最淡。地面石板/粉墙保持本色，不再被亮灰雾洗白。
+		"sky": Color(0.48, 0.64, 0.82, 1.0), "ambient": 0.62, "sun": 1.15,
+		"sun_color": Color(1.0, 0.98, 0.94, 1.0), "fog": Color(0.56, 0.64, 0.72, 1.0),
+		"exposure": 1.0, "night": 0.0, "fog_density": 0.004,
+		"sun_rotation": Vector3(-68.0, -20.0, 0.0),
 	},
 	"afternoon": {
-		"sky": Color(0.50, 0.46, 0.52, 1.0), "ambient": 0.72, "sun": 0.9,
-		"sun_color": Color(1.0, 0.68, 0.42, 1.0), "fog": Color(0.62, 0.54, 0.52, 1.0),
-		"exposure": 1.02, "night": 0.35, "sun_rotation": Vector3(-18.0, 40.0, 0.0),
+		# 傍晚：暖但收敛；night=0.12 表示天色将暗、路灯微亮，不再 0.35 大面积亮灯。
+		"sky": Color(0.52, 0.47, 0.48, 1.0), "ambient": 0.50, "sun": 0.62,
+		"sun_color": Color(1.0, 0.80, 0.60, 1.0), "fog": Color(0.56, 0.50, 0.48, 1.0),
+		"exposure": 0.98, "night": 0.12, "fog_density": 0.010,
+		"sun_rotation": Vector3(-20.0, 40.0, 0.0),
 	},
 	"night": {
-		"sky": Color(0.035, 0.045, 0.075, 1.0), "ambient": 0.85, "sun": 0.45,
-		"sun_color": Color(0.60, 0.70, 0.92, 1.0), "fog": Color(0.08, 0.10, 0.16, 1.0),
-		"exposure": 1.18, "night": 1.0, "sun_rotation": Vector3(-48.0, -35.0, 0.0),
+		# 夜：环境光昼高夜低（0.32），月光仅 0.22；路灯是局部光池，不把整街照白。
+		"sky": Color(0.035, 0.045, 0.075, 1.0), "ambient": 0.32, "sun": 0.22,
+		"sun_color": Color(0.55, 0.65, 0.88, 1.0), "fog": Color(0.08, 0.10, 0.16, 1.0),
+		"exposure": 1.10, "night": 1.0, "fog_density": 0.006,
+		"sun_rotation": Vector3(-52.0, -35.0, 0.0),
 	},
 }
 

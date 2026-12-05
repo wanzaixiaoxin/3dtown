@@ -222,7 +222,11 @@ func _apply_time(preset: String) -> void:
 
 	_env.background_color = sky
 	# 环境光不能直接用天空色：夜间天空接近纯黑，会把路面压成全黑。
-	_env.ambient_light_color = sky.lerp(Color(0.62, 0.68, 0.82, 1.0), 0.55)
+	# 关键：旧版固定 lerp 到冷蓝灰(0.62,0.68,0.82) 0.55，把正午粉墙/石板洗成冷灰。
+	# 改为按夜色浓度混合：白天环境光中性偏暖（保住材质本色），夜间才转冷蓝。
+	var day_ambient: Color = Color(0.78, 0.76, 0.72, 1.0)
+	var night_ambient: Color = Color(0.42, 0.50, 0.68, 1.0)
+	_env.ambient_light_color = day_ambient.lerp(night_ambient, night)
 	_env.ambient_light_energy = ambient
 	_env.fog_light_color = fog_color
 	_env.fog_enabled = GameState.fog_enabled
@@ -233,16 +237,19 @@ func _apply_time(preset: String) -> void:
 		fog_end *= Config.WEATHER_FOG_FAR_SCALE
 	_env.fog_depth_begin = fog_begin
 	_env.fog_depth_end = fog_end
-	_env.fog_density = 0.03 if rainy else 0.012
+	# 雾密度随时辰：正午最淡（能见度高、不洗白街景），晨昏略浓，夜间淡。
+	var fog_density: float = float(p.get("fog_density", 0.008))
+	_env.fog_density = fog_density * (2.2 if rainy else 1.0)
 	_env.tonemap_exposure = exposure
 
 	moon.light_color = sun_color
 	moon.light_energy = sun
 	moon.rotation_degrees = sun_rotation
 
-	_pool_mat.emission_energy_multiplier = 0.18 + night * 0.9
+	_pool_mat.emission_energy_multiplier = 0.12 + night * 0.7
+	# 路灯是局部光池：夜间亮但不铺满整街（旧版 0.35+1.9=2.25 把地面照成白昼反光）。
 	for lamp in [$StreetLamp, $StreetLamp2] as Array[OmniLight3D]:
-		lamp.light_energy = 0.35 + night * 1.9
+		lamp.light_energy = 0.20 + night * 1.15
 
 	stars.visible = night > 0.25
 	rain.visible = rainy
