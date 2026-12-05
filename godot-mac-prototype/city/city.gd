@@ -787,7 +787,9 @@ func _flat_material(roughness: float) -> StandardMaterial3D:
 
 func _material_for(key: String) -> Material:
 	match key:
-		"plaster": return _wall_material("plaster", 0.35)
+		# plaster_color 近乎纯白（15KB），单独用墙面没有层次；改挂灰砖贴图，
+		# 叠古镇暖色顶点色后呈暖灰砖墙，比深绿青砖更干净（青砖叠深 tint 会发黑）
+		"plaster": return _wall_material("brick", 0.50)
 		"brick": return _wall_material("brick", 0.40)
 		"beige": return _wall_material("beige_wall", 0.35)
 		# 高层幕墙：浅色涂料 + 顶点色区分楼栋。granite 粗颗粒在 3m 平铺下是显眼的噪点斑块，
@@ -840,7 +842,7 @@ func _build_multimeshes() -> void:
 	cyl_mesh.rings = 1
 
 	_commit(green, "green", cyl_mesh, _mat(0.96, 0.0))
-	_commit(street_fronts, "street", box_mesh, _wall_material("plaster", 0.35))
+	_commit(street_fronts, "street", box_mesh, _wall_material("brick", 0.45))
 
 
 func _mat(roughness: float, metallic: float, emission: Color = Color.BLACK, energy: float = 0.0) -> StandardMaterial3D:

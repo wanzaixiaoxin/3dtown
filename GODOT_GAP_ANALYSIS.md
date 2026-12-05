@@ -533,4 +533,30 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 竖招牌 / 对联目前只覆盖部分店铺（`index % 4`、`index % 3`），不是每家都有。
 - 第一人称偶发有 NPC 贴近相机时短暂遮挡视野（属正常行走路径，非穿模）。
 
+## 16. 商铺与民居材质质感（2026-12-05）
+
+### 16.1 用户问题与根因
+
+用户反馈"步行街商铺和附近房子材质很没质感、没真实感"。三层根因叠加：
+
+| 根因 | 证据 | 修复 |
+|---|---|---|
+| **GLB 房屋全是白模，无贴图** | 探针实测 qhouse1-5/shop/medieval_house 全部 `tex=0`、`albedo=(0.9063,0.9063,0.9063)`；House1/House2 连 UV 都没有 | `Assets._enhance_walk` 按用途挂 PBR 三通道：古镇民居 `plaster → brick`（灰砖）、商铺 `wood → wood_plank`，保留原色作暖色 tint |
+| **白模有 UV 但没开三平面，贴图被拉平** | 探针 `triplanar=0`；GLB 自带 UV 是展开图集，直接采样把纹理压成纯色 | 对增强材质启用 `uv1_triplanar` + `uv1_world_triplanar`，`uv1_scale=0.42`（米制密度），纹理与模型 UV 无关 |
+| **墙面贴图本身近乎纯色** | `beige_wall_001_color.jpg` 仅 7KB，实测为均匀米棕；`plaster_color.jpg` 15KB 近乎纯白 | 民居墙改挂 `brick_color.jpg`（清晰灰砖+灰缝），远景街面房 plaster→brick；暖色 tint 抵销灰砖冷调 |
+| **商铺门头只有顶点色** | `pedestrian._solid_material()` 仅 `vertex_color_use_as_albedo`，无 normal/roughness | 挂 `plaster_normal/roughness` 世界三平面（scale 1.6、normal_scale 0.35），只改光照起伏不改顶点色配色，避免木/石/布混贴错位 |
+
+### 16.2 验收数据（2026-12-05）
+
+- 冻结编号 **34/34 = 100%**（新增材质探针 `tools/probe_materials.gd`）；引擎导入零错误；工程自检 **0 错误 / 1 建议性警告**。
+- 基准（2560×1440，360 帧）：`fps=68.0`、`frame_ms=14.08`、`draw_calls=211`、`primitives=682642`；贴图/材质缓存未膨胀（textures=30、materials=14、enhanced=115）。
+- 导出 `build/Town.app` **379MB** Universal，180 帧启动零错误。
+- 引擎内截图 `sg_street` / `sg_row_w/e` / `sg_style_0..5` / `sg_fp_*` 重拍：房屋墙面砖纹清晰、瓦纹可辨、街面房由纯色变砖墙、暖灰调自然；招牌文字方向未受影响。
+
+### 16.3 未闭合
+
+- 三平面投影按米制密度铺设，不区分同一模型的墙/檐/基座区域，个别部位纹理走向可能与结构不完全一致。
+- 砖墙为统一贴图 + 顶点色 tint 变化，没有按建筑年代/用途区分砖型（青砖/红砖/夯土）。
+- 门头 solid 用中性法线而非分部件贴图，近景微观质感仍弱于真实 PBR 模型。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

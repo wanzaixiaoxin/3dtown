@@ -700,10 +700,23 @@ func _build_decor() -> void:
 func _solid_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color.WHITE
-	mat.roughness = 0.80
+	mat.roughness = 0.82
 	mat.metallic = 0.0
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
+	# 门头 solid 混了木/石/布/货物多种部件，不能整片贴一种 albedo 图。
+	# 用中性细颗粒法线 + 粗糙度起伏提供微观质感：只改光照、不改顶点色配色。
+	var n: Texture2D = Assets.texture("plaster_normal.jpg")
+	var r: Texture2D = Assets.texture("plaster_roughness.jpg")
+	if n != null:
+		mat.normal_enabled = true
+		mat.normal_texture = n
+		mat.normal_scale = 0.35
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(1.6, 1.6, 1.6)
+	if r != null:
+		mat.roughness_texture = r
 	return mat
 
 

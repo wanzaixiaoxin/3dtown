@@ -286,17 +286,26 @@ func sanitize_materials(node: Node) -> void:
 
 # 给 GLB 原有材质补 normal/roughness 贴图，保留原 albedo 配色与多材质分区。
 # 按 (材质 id, set_name) 缓存，避免 40 个人物各自复制材质。
-func enhance_model(node: Node, set_name: String) -> void:
-	if not PBR_SETS.has(set_name):
-		return
-	var s: Dictionary = PBR_SETS[set_name]
-	var normal_tex: Texture2D = texture(str(s["normal"]))
-	var rough_tex: Texture2D = texture(str(s["rough"]))
-	if normal_tex == null and rough_tex == null:
-		return
-	_enhance_walk(node, normal_tex, rough_tex, set_name)
+# 无贴图白模按用途映射到「有真实纹理」的 PBR 贴图集。
+# 注意：beige_wall_001_color.jpg 本身近乎纯色（7KB），不能当墙面质感来源；
+# 古镇民居改挂 brick（灰砖）/ mossy_brick（青砖），商铺挂 wood_plank。
+const ENHANCE_SETS: Dictionary = {
+	"plaster": "brick",
+	"wood": "wood",
+	"stone": "granite_tile",
+}
 
-func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D, set_name: String) -> void:
+func enhance_model(node: Node, set_name: String) -> void:
+	if not PBR_SETS.has(set_name) and not ENHANCE_SETS.has(set_name):
+		return
+	var tex_set: String = str(ENHANCE_SETS.get(set_name, set_name))
+	var s: Dictionary = PBR_SETS.get(tex_set, {})
+	var normal_tex: Texture2D = texture(str(s.get("normal", "")))
+	var rough_tex: Texture2D = texture(str(s.get("rough", "")))
+	_enhance_walk(node, normal_tex, rough_tex, set_name, tex_set)
+
+func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
+		set_name: String, tex_set: String) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
 		var mesh: Mesh = mi.mesh
@@ -309,7 +318,7 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D, set_
 				# 旧实现无条件覆盖 albedo，把角色刷成米色墙面。
 				if (src as StandardMaterial3D).albedo_texture != null:
 					continue
-				var ck: String = "%d_%s" % [src.get_instance_id(), set_name]
+				var ck: String = "%d_%s" % [src.get_instance_id(), tex_set]
 				var enhanced: Material = null
 				if _enhanced_cache.has(ck):
 					enhanced = _enhanced_cache[ck] as Material
@@ -317,29 +326,37 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D, set_
 					var sm: StandardMaterial3D = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 					# 无贴图材质强制不透明：alpha=0 + ALPHA_SCISSOR 会让模型整体消失
 					sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-					sm.albedo_color = Color(sm.albedo_color.r, sm.albedo_color.g, sm.albedo_color.b, 1.0)
-					# web 版 paintUntexturedBuildings：无贴图白模按用途上真实墙面/木纹
-					if set_name == "plaster":
-						var wall_tex: Texture2D = texture("beige_wall_001_color.jpg")
-						if wall_tex != null:
-							sm.albedo_texture = wall_tex
-							sm.albedo_color = Color.WHITE
-					elif set_name == "wood":
-						var plank_tex: Texture2D = texture("wood_plank_color.jpg")
-						if plank_tex != null:
-							sm.albedo_texture = plank_tex
-							# 杉木板偏亮橙；改用 web 版主木纹并压暗去糖果感（applyTint 同口径）
-							sm.albedo_color = Color(0.70, 0.66, 0.60, 1.0)
+					var s2: Dictionary = PBR_SETS.get(tex_set, {})
+					var color_tex: Texture2D = texture(str(s2.get("color", "")))
+					if color_tex != null:
+						sm.albedo_texture = color_tex
+						# 保留一点原色作 tint，避免所有房子完全同色；白模 0.9063 灰白 -> 接近白
+						var c: Color = (src as StandardMaterial3D).albedo_color
+						# 灰砖贴图本身偏冷；叠暖色 tint 转成古镇暖灰砖，避免整片蓝灰发脏
+						var warm: Color = Color(1.0, 0.95, 0.87, 1.0) if tex_set == "brick" else Color.WHITE
+						sm.albedo_color = Color(
+							clampf(c.r * 1.08 * warm.r, 0.72, 1.0),
+							clampf(c.g * 1.08 * warm.g, 0.72, 1.0),
+							clampf(c.b * 1.08 * warm.b, 0.72, 1.0), 1.0)
 					if normal_tex != null:
 						sm.normal_enabled = true
 						sm.normal_texture = normal_tex
+						sm.normal_scale = 0.85
 					if rough_tex != null:
 						sm.roughness_texture = rough_tex
+					sm.roughness = 0.86
+					sm.metallic = 0.0
+					# 关键：GLB 自带 UV 是展开图集，直接采样会把纹理压成纯色。
+					# 世界坐标三平面投影让砖/木纹按米制密度铺开，与模型 UV 无关。
+					sm.uv1_triplanar = true
+					sm.uv1_world_triplanar = true
+					var tile: float = 0.42 if tex_set == "brick" else 0.38
+					sm.uv1_scale = Vector3(tile, tile, tile)
 					_enhanced_cache[ck] = sm
 					enhanced = sm
 				mi.set_surface_override_material(i, enhanced)
 	for child in node.get_children():
-		_enhance_walk(child, normal_tex, rough_tex, set_name)
+		_enhance_walk(child, normal_tex, rough_tex, set_name, tex_set)
 
 func stats() -> Dictionary:
 	return {
