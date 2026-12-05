@@ -471,7 +471,8 @@ func _build_critters() -> void:
 
 
 func _write(mm: MultiMesh, index: int, pos: Vector3, size: Vector3, yaw: float) -> void:
-	var basis: Basis = Basis(Vector3.UP, yaw).scaled(size)
+	# 先缩放再旋转（局部缩放）；Basis.scaled() 是全局轴缩放，旋转后长宽会错位
+	var basis: Basis = Basis(Vector3.UP, yaw) * Basis.from_scale(size)
 	mm.set_instance_transform(index, Transform3D(basis, pos))
 
 

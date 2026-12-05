@@ -365,4 +365,58 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 第一人称 GUI 鼠标捕获仍需实机目视。
 - 人物贴图为 GLB 自带低分辨率贴图，近景偏糊（受源资产限制）。
 
+## 12. 交通系统 / 车辆造型 / 柏油标线 / 建筑立面（2026-12-06）
+
+### 12.1 需求
+
+1. 车辆行驶形态与车辆方向不对；
+2. 车辆形态过于抽象，希望更逼真、更多颜色种类；
+3. 缺乏交通系统、红绿灯；
+4. 除步行街外都是柏油路并有车辆标识线，车辆按标识线行驶；
+5. 建筑都是单色调的盒子。
+
+### 12.2 根因与修复
+
+| 缺陷 | 根因 | 修复 |
+|---|---|---|
+| **车体 / 楼体渲染成「空心盒」** | `Geo.quad/tri` 的绕序约定写反（误以为 Godot 正面为逆时针）。用 `tools/dbg_geo.tscn` 把相机放进立方体内部仍能看到四壁，实测确认面朝内 | `quad/tri` 条件改为 `cross.dot(n) <= 0.0` 保持原序；`ground.gd` 的 `_merge_boxes` 索引改 `[0,2,1,0,3,2]` |
+| **车身附件全部错位**（货箱比驾驶室宽、车轮外翻、车灯错位） | `Basis(rot).scaled(size)` 是**全局轴**缩放（矩阵行乘），旋转后尺寸被加到世界轴上。实测 `cargo_basis_z` 变成 `(-2.5,0,0)` | `_write` 改为 `Basis(UP,yaw) * Basis.from_scale(scale)`（先缩放再旋转）。同类 bug 在 `scenery`（亭顶/长椅/栏杆/假山/树枝）、`pedestrian`（灯笼串）、`builder`、`lights`、`npc._write` 一并修正 |
+| **树枝像三条腿** | 同上，`basis.scaled(Vector3(s, branch_len, s))` 全局缩放把分枝长度加到世界 Y 轴 | 改 `basis * Basis.from_scale(...)` |
+| **车辆靠左行驶** | 右行制坐标推导反了：`right = cross(forward, up)`，沿 +z 行驶右侧是 **-x**、沿 +x 行驶右侧是 **+z** | `_pose()` 两处符号翻转；`ground.gd` 的 `right_sign` 由 `1.0 if vertical else -1.0` 改为 `-1.0 if vertical else 1.0` |
+| **车辆互相穿模** | `_spawn_p(idx)` 用 `idx % 16` 取槽，而路网由 `(idx>>1)%4` 决定，导致 idx 与 idx+32 的车落在**同一位置**；跟车只比对同车道编号，漏掉转弯车 | `_spawn_p(slot, slots)` 按「同路同向」分组编号；跟车改为**空间走廊避让**（前方 34m 内、横向重叠即算前车，含转弯车） |
+| **车辆形态抽象** | `BoxMesh` 车身 + 盒子车窗 + 盒子车轮 | 放样车体（8 截面）+ 座舱**车漆窗框 + A/B/C 柱 + 内嵌分段玻璃** + 车顶同色 + 圆柱车轮/轮毂 + 轮拱半圆 + 侧裙 + 进气格栅 + 底盘护板 + 前后灯/刹车灯 + 保险杠 + 货车货箱（独立颜色）+ 出租车顶灯/警车警灯；14 种车漆 + 金属漆清漆层 |
+| **公交车从侧面能看到 4 个轮子** | 车底镂空，透过车底看到对侧车轮 | 侧裙从车身底边向下延伸到 y=0.15，车轮之间封死；加朝下的底盘护板 |
+| **建筑是单色盒子** | 4 个 Tier MultiMesh 的 `BoxMesh` + plaster/granite 材质 | 合并为多 surface ArrayMesh（13 个 surface、4182 个窗四边形）：4 套墙体 PBR + 程序化窗贴图窗阵列（窗框/玻璃/竖横梃/emission mask，亮灯窗由昼夜驱动）+ 石材基座腰线 + 女儿墙压顶 + 屋顶设备 + 高层收分 |
+| **幕墙楼整栋发黑** | 墙色直接复用玻璃色 `COL_GLASS(0.318,0.392,0.475)`；改用 `granite_tile`（深色石材）后更黑 | `_box()` 对 high/landmark/mid 组在亮度 < 0.6 时提亮到浅色幕墙；`granite` 材质改回 `plaster` 0.30 平铺 |
+| **基座占比过高** | `bh = min(base_h, h * 0.35)`，9m 裙楼基座占 3.15m，窗带被挤到楼顶 | 改为 `h * 0.16` |
+| **信号灯看不见** | 灯头 0.38×1.05、灯球 ⌀0.23，远景只有几个像素 | 灯头 0.52×1.50×0.34、灯球 ⌀0.33、杆高 3.9m；新增 `SIGNAL_HEAD_Y` / `SIGNAL_LAMP_GAP` 常量 |
+| **标线压到斑马线上** | 车道线段一直画到路口框边缘 | 新增 `line_gap = STOP_LINE_OFFSET + STOP_LINE_W + 0.4`，车道线在停止线前断开 |
+
+### 12.3 新增能力
+
+- **柏油路面**：256×256 程序化沥青 albedo（骨料亮斑/暗坑）+ 由高度梯度生成的法线贴图，roughness 0.92。
+- **完整标线系统**：中心双黄实线（主干）/ 单黄虚线（次干）、白色虚线车道分隔、白色实线边线、白色停止线、斑马线；标线在停止线前断开，不压斑马线。
+- **车道几何**：主干道 14m（双向 4 车道，车道中心 ±1.75 / ±5.25），次干道 11m（双向 2 车道，车道中心 ±1.75）；`Config.road_width(line)` / `lane_offsets(line)` / `is_traffic_road(line)`。
+- **三相位信号灯**：每轴 6s 绿 + 2s 黄，两轴交替（`Config.signal_state(axis, t) -> 0/1/2`）；每个路口 4 个进口方向各立一盏，灯头朝向迎面来车。
+- **贝塞尔转弯**：控制点取两条车道线的交点，车头 yaw 由轨迹切线 `atan2(tangent.x, tangent.z)` 决定。
+- **右行制 + 停止线**：车辆按车道标识线行驶，红/黄灯在停止线前停车。
+
+### 12.4 验收数据（2026-12-06）
+
+- 冻结编号 **28/28 = 100%**（新增 `common/geo.gd`、`tools/capture_traffic.*`、`tools/capture_shapes.*`、`tools/diag_traffic.*`、`tools/dbg_geo.*`）。
+- 引擎导入零错误；主场景与导出包运行零 ERROR/SCRIPT/Parse。
+- 基准（2560×1440，360 帧）：`DC=337`、`frame_ms=13.89`、`fps=72.0`（vsync 上限）、`primitives=593530`、`occupied=1646`、`reserved=872`。
+- 交通诊断：64 辆车全部在车道内，`overlapping_pairs=0`；`Body0..5` 24/12/9/7/4/8 辆，`Wheels/Rims` 各 256，`SignalPoles/Heads/Red/Yellow/Green` 各 64。
+- 建筑：`blocks surfaces=13`、`window_quads=4182`。
+- 六种车型（sedan / hatch / suv / van / bus / truck）特写逐一目视：轮廓完整、A/B/C 柱与分格车窗、车顶同色、轮拱与车轮对齐、货箱与驾驶室等宽、公交车 6 格车窗带。
+- 导出 `build/Town.app` 278MB Universal（x86_64 + arm64），导出包 180 帧启动零错误。
+
+### 12.5 未闭合
+
+- 用户第 6 条需求在「6」处截断，待补充。
+- Q3 Developer ID 签名与公证未闭合（当前为 Godot 模板自带签名）。
+- 第一人称 GUI 鼠标捕获仍需实机目视。
+- 人物贴图为 GLB 自带低分辨率贴图，近景偏糊（受源资产限制）。
+- 夜间亮灯窗、车灯光晕的实机观感仍需夜景截图复核。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

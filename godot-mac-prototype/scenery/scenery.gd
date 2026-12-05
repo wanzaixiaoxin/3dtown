@@ -233,13 +233,13 @@ func _build_roofs() -> void:
 	var pz: float = PAVILION_Z
 	# 下层锥顶
 	txs.append(Transform3D(
-		Basis(Vector3.UP, PI / 6.0).scaled(Vector3(4.1, 3.2, 4.1)),
+		Basis(Vector3.UP, PI / 6.0) * Basis.from_scale(Vector3(4.1, 3.2, 4.1)),
 		Vector3(px, 5.3, pz),
 	))
 	cols.append(Config.COL_TILE)
 	# 上层锥顶
 	txs.append(Transform3D(
-		Basis(Vector3.UP, PI / 6.0).scaled(Vector3(2.2, 2.0, 2.2)),
+		Basis(Vector3.UP, PI / 6.0) * Basis.from_scale(Vector3(2.2, 2.0, 2.2)),
 		Vector3(px, 8.65, pz),
 	))
 	cols.append(Config.COL_TILE)
@@ -258,7 +258,7 @@ func _build_boxes(_rng: RandomNumberGenerator) -> void:
 	var seg_len: float = TAU * radius / float(seg) * 1.06
 	for i in range(seg):
 		var a: float = TAU * float(i) / float(seg)
-		var basis: Basis = Basis(Vector3.UP, a + PI * 0.5).scaled(
+		var basis: Basis = Basis(Vector3.UP, a + PI * 0.5) * Basis.from_scale(
 			Vector3(seg_len, 0.42, 0.55))
 		txs.append(Transform3D(basis, Vector3(
 			POND_X + cos(a) * radius, 0.24, POND_Z + sin(a) * radius)))
@@ -275,12 +275,12 @@ func _build_boxes(_rng: RandomNumberGenerator) -> void:
 		var mz: float = pz + sin(am) * 3.2
 		var yaw: float = am + PI * 0.5
 		txs.append(Transform3D(
-			Basis(Vector3.UP, yaw).scaled(Vector3(3.25, 0.18, 0.18)),
+			Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(3.25, 0.18, 0.18)),
 			Vector3(mx, 3.75, mz)))
 		cols.append(Config.COL_WOOD)
 		for yy in [0.95, 1.42]:
 			txs.append(Transform3D(
-				Basis(Vector3.UP, yaw).scaled(Vector3(3.1, 0.07, 0.07)),
+				Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(3.1, 0.07, 0.07)),
 				Vector3(mx, yy, mz)))
 			cols.append(Config.COL_RED)
 		for b in range(1, 4):
@@ -314,7 +314,7 @@ func _build_foliage(rng: RandomNumberGenerator) -> void:
 			var r: float = sqrt(rng.randf()) * 2.4
 			var s: float = rng.randf_range(0.5, 1.3)
 			var axis: Vector3 = Vector3(rng.randf(), rng.randf(), rng.randf()).normalized()
-			var basis: Basis = Basis(axis, rng.randf() * TAU).scaled(
+			var basis: Basis = Basis(axis, rng.randf() * TAU) * Basis.from_scale(
 				Vector3(s, s * rng.randf_range(0.7, 1.5), s * 0.9))
 			txs.append(Transform3D(basis, Vector3(
 				center.x + cos(a) * r, s * 0.65, center.y + sin(a) * r)))
@@ -496,7 +496,7 @@ func _build_trees_card(rng: RandomNumberGenerator) -> void:
 			var basis: Basis = Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, 0.62)
 			var axis: Vector3 = basis.y.normalized()
 			branch_mm.set_instance_transform(i * 3 + b, Transform3D(
-				basis.scaled(Vector3(s, branch_len, s)),
+				basis * Basis.from_scale(Vector3(s, branch_len, s)),
 				attach + axis * (branch_len * 0.5)))
 			branch_mm.set_instance_color(i * 3 + b, Color.WHITE)
 		var gi: int = _leaf_group(int(site["k"]))

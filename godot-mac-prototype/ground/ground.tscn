@@ -9,6 +9,8 @@ script = ExtResource("1_ground")
 
 [node name="Roads" type="MeshInstance3D" parent="."]
 
+[node name="Markings" type="MeshInstance3D" parent="."]
+
 [node name="Plaza" type="MeshInstance3D" parent="."]
 
 [node name="Wall" type="MeshInstance3D" parent="."]

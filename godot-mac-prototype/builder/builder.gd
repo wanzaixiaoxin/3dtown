@@ -191,7 +191,8 @@ func _rebuild() -> void:
 		for i in range(list.size()):
 			var item: Dictionary = list[i]
 			var size: Vector3 = ITEM_SIZES.get(kind, Vector3.ONE)
-			var basis: Basis = Basis(Vector3.UP, float(item.get("rot", 0.0))).scaled(size)
+			# 先缩放再旋转（局部缩放）；Basis.scaled() 是全局轴缩放，会让旋转后的长宽错位
+			var basis: Basis = Basis(Vector3.UP, float(item.get("rot", 0.0))) * Basis.from_scale(size)
 			mm.set_instance_transform(i, Transform3D(basis,
 				Vector3(float(item["x"]), size.y * 0.5, float(item["z"]))))
 			var c: Color = _palette_color(kind)

@@ -37,7 +37,7 @@ const AREA_SIZE: float = 100.0
 const DISTRICT_SIZE: float = 78.0
 const ROAD_LINES: Array[float] = [-240.0, -200.0, -100.0, 0.0, 100.0, 200.0, 240.0]
 const ROAD_WIDTH_MAIN: float = 14.0
-const ROAD_WIDTH_MINOR: float = 9.0
+const ROAD_WIDTH_MINOR: float = 11.0
 const STREET_HALF_WIDTH: float = 7.0
 const STREET_LENGTH: float = 350.0
 const ARCADE_Z_START: float = -96.0
@@ -45,6 +45,42 @@ const ARCADE_Z_END: float = -12.0
 const PLAZA_RADIUS: float = 11.0
 const WALL_HEIGHT: float = 3.6
 const WALL_THICKNESS: float = 1.4
+
+# 车流通行线：只走 ±100（主干道）与 ±200（次干道）。
+# x=0 是古镇步行街廊道、z=0 穿过中心广场，都不能让车进。
+const TRAFFIC_ROADS: Array[float] = [-200.0, -100.0, 100.0, 200.0]
+
+# 道路宽度：±100 主干道 14m（双向 4 车道），其余 11m（双向 2 车道）。
+# 旧实现把 14m 给了 x=0/z=0（车不走的那两条），车流实际走的 ±100/±200 只有 9m，
+# 外侧车道中心 5.0m 已经压到路肩外的草地上。
+static func road_width(line: float) -> float:
+	return ROAD_WIDTH_MAIN if absf(line) <= 100.01 else ROAD_WIDTH_MINOR
+
+static func is_traffic_road(line: float) -> bool:
+	for r in TRAFFIC_ROADS:
+		if absf(r - line) < 0.01:
+			return true
+	return false
+
+# ---------- 车道与标线 ----------
+const LANE_WIDTH: float = 3.5
+# 车道中心到道路中线的距离（按车道序号，从内到外）
+const LANE_OFFSETS_MAIN: Array[float] = [1.75, 5.25]
+const LANE_OFFSETS_MINOR: Array[float] = [1.75]
+const MARK_Y: float = 0.045
+const DASH_LEN: float = 2.0
+const DASH_GAP: float = 4.0
+const LINE_W: float = 0.15
+const ZEBRA_LEN: float = 3.2
+const ZEBRA_STRIPE: float = 0.45
+const ZEBRA_GAP: float = 0.5
+const ZEBRA_OFFSET: float = 1.2
+const STOP_LINE_W: float = 0.4
+const STOP_LINE_OFFSET: float = 5.4
+
+static func lane_offsets(line: float) -> Array[float]:
+	return LANE_OFFSETS_MAIN if road_width(line) > 12.0 else LANE_OFFSETS_MINOR
+
 
 # 天际线四档（米）
 const SKYLINE_LOW_MIN: float = 8.0
@@ -148,19 +184,63 @@ const WEATHER_FOG_FAR_SCALE: float = 0.55
 # ---------- 车流 ----------
 const VEHICLE_COUNT: int = 64
 const VEHICLE_TYPES: Array = [
-	{"kind":"sedan",   "weight":30, "size":Vector3(1.9,1.25,4.2)},
-	{"kind":"hatch",   "weight":18, "size":Vector3(1.8,1.35,3.6)},
-	{"kind":"suv",     "weight":10, "size":Vector3(2.1,1.6,4.6)},
-	{"kind":"van",     "weight":10, "size":Vector3(2.1,1.9,5.2)},
-	{"kind":"bus",     "weight": 6, "size":Vector3(2.5,2.8,9.0)},
-	{"kind":"truck",   "weight":12, "size":Vector3(2.5,2.6,7.5)},
-	{"kind":"taxi",    "weight": 4, "size":Vector3(1.9,1.25,4.2)},
-	{"kind":"police",  "weight": 4, "size":Vector3(2.0,1.4,4.6)},
+	{"kind":"sedan",   "weight":30, "size":Vector3(1.9,1.45,4.2)},
+	{"kind":"hatch",   "weight":18, "size":Vector3(1.8,1.50,3.6)},
+	{"kind":"suv",     "weight":10, "size":Vector3(2.1,1.75,4.6)},
+	{"kind":"van",     "weight":10, "size":Vector3(2.1,2.05,5.2)},
+	{"kind":"bus",     "weight": 6, "size":Vector3(2.5,3.0,9.0)},
+	{"kind":"truck",   "weight":12, "size":Vector3(2.5,2.9,7.5)},
+	{"kind":"taxi",    "weight": 4, "size":Vector3(1.9,1.45,4.2)},
+	{"kind":"police",  "weight": 4, "size":Vector3(2.1,1.75,4.6)},
+]
+# 车身漆色（14 种真实车漆）；出租车/警车/公交另有专属涂装
+const VEHICLE_PAINTS: Array = [
+	Color(0.92, 0.92, 0.90, 1.0),  # 珍珠白
+	Color(0.74, 0.76, 0.78, 1.0),  # 银灰
+	Color(0.15, 0.16, 0.18, 1.0),  # 曜石黑
+	Color(0.40, 0.42, 0.45, 1.0),  # 石墨灰
+	Color(0.62, 0.12, 0.11, 1.0),  # 烈焰红
+	Color(0.12, 0.25, 0.52, 1.0),  # 宝石蓝
+	Color(0.08, 0.15, 0.33, 1.0),  # 午夜蓝
+	Color(0.15, 0.35, 0.27, 1.0),  # 松石绿
+	Color(0.78, 0.68, 0.50, 1.0),  # 香槟金
+	Color(0.35, 0.21, 0.14, 1.0),  # 咖啡棕
+	Color(0.85, 0.41, 0.11, 1.0),  # 落日橙
+	Color(0.29, 0.41, 0.55, 1.0),  # 雾霾蓝
+	Color(0.54, 0.57, 0.49, 1.0),  # 橄榄灰
+	Color(0.69, 0.71, 0.77, 1.0),  # 冰川银
+]
+const VEHICLE_PAINT_TAXI: Color = Color(0.95, 0.74, 0.10, 1.0)
+const VEHICLE_PAINT_POLICE: Color = Color(0.94, 0.95, 0.97, 1.0)
+const VEHICLE_PAINT_BUS: Array = [
+	Color(0.16, 0.42, 0.66, 1.0), Color(0.72, 0.20, 0.16, 1.0),
+	Color(0.20, 0.52, 0.36, 1.0), Color(0.88, 0.62, 0.16, 1.0),
+]
+const VEHICLE_PAINT_CARGO: Array = [
+	Color(0.90, 0.90, 0.88, 1.0), Color(0.24, 0.36, 0.52, 1.0),
+	Color(0.66, 0.24, 0.18, 1.0), Color(0.30, 0.32, 0.34, 1.0),
+	Color(0.84, 0.70, 0.24, 1.0),
 ]
 const TRAFFIC_LIGHT_CYCLE: float = 16.0
 const TRAFFIC_TURN_PROB: float = 0.42
 const TRAFFIC_SPEED: float = 8.0
 const TRAFFIC_NIGHT_RATIO: float = 0.35
+
+# 信号相位：每个轴向 6s 绿 + 2s 黄，两轴交替；z 轴先绿。
+const SIGNAL_GREEN: float = 6.0
+const SIGNAL_YELLOW: float = 2.0
+
+# 返回 0=绿 1=黄 2=红
+static func signal_state(axis: String, t: float) -> int:
+	var phase: float = fposmod(t, TRAFFIC_LIGHT_CYCLE)
+	var half: float = TRAFFIC_LIGHT_CYCLE * 0.5
+	var local: float = phase if axis == "z" else fposmod(phase - half, TRAFFIC_LIGHT_CYCLE)
+	if local < SIGNAL_GREEN:
+		return 0
+	if local < SIGNAL_GREEN + SIGNAL_YELLOW:
+		return 1
+	return 2
+
 
 # ---------- NPC ----------
 const NPC_VILLAGER_COUNT: int = 26

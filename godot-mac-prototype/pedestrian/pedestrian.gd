@@ -164,7 +164,7 @@ func _build_arcade() -> void:
 			var prev: Vector3 = _lantern_point(z, float(s - 1) / 12.0)
 			var p: Vector3 = _lantern_point(z, float(s) / 12.0)
 			var d: Vector3 = p - prev
-			var basis: Basis = Basis(Vector3(0, 0, 1), atan2(d.y, d.x)).scaled(
+			var basis: Basis = Basis(Vector3(0, 0, 1), atan2(d.y, d.x)) * Basis.from_scale(
 				Vector3(d.length(), 0.028, 0.028))
 			txs.append(Transform3D(basis, (prev + p) * 0.5))
 			cols.append(Config.COL_WOOD)

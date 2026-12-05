@@ -1,14 +1,12 @@
 # ref: GF1, GF2, GF5, GF7 | P2 全量移植冻结 GODOT_MAC_GDD.md 13
 # ref: PF2, PF7 | 原型工程冻结快照 GODOT_MAC_GDD.md 7.1
 # 520m 全量城市：Config.DISTRICTS 的 19 分区 + Config.LANDMARKS 地标
-# 6 个 MultiMesh 组（low/mid/high/landmark/green/street），每组 1 个 draw call
+# 楼体全部合并进一个多 surface ArrayMesh（墙体 / 基座 / 屋面 / 设备 / 窗），
+# 园林与街道立面仍走 MultiMesh。
 # 引擎: Godot 4.7.2-stable
 extends Node3D
 
-@onready var tier_low: MultiMeshInstance3D = $TierLow
-@onready var tier_mid: MultiMeshInstance3D = $TierMid
-@onready var tier_high: MultiMeshInstance3D = $TierHigh
-@onready var landmarks: MultiMeshInstance3D = $Landmarks
+@onready var blocks: MeshInstance3D = $Blocks
 @onready var green: MultiMeshInstance3D = $Green
 @onready var street_fronts: MultiMeshInstance3D = $StreetFronts
 @onready var real_buildings: Node3D = $RealBuildings
@@ -18,21 +16,54 @@ const CORE_HALF: float = 70.0
 const ANCIENT_X_BANDS: Array[float] = [22.0, 38.0, 54.0]
 const ANCIENT_Z_STEP: float = 16.0
 const ANCIENT_Z_COUNT: int = 9
-const GROUPS: Array[String] = ["low", "mid", "high", "landmark", "green", "street"]
 
+# 立面风格：层高 / 开间 / 窗尺寸 / 窗台高 / 底层高 / 顶部留白 / 亮灯比例
+const STYLE_LOW: Dictionary = {
+	"floor_h": 3.2, "bay": 3.2, "win_w": 1.5, "win_h": 1.5, "sill": 0.9,
+	"base_h": 3.6, "top_margin": 1.0, "lit": 0.42,
+	"key": "win_low", "lit_key": "win_low_lit",
+}
+const STYLE_MID: Dictionary = {
+	"floor_h": 3.6, "bay": 3.6, "win_w": 2.3, "win_h": 2.0, "sill": 0.8,
+	"base_h": 4.4, "top_margin": 1.4, "lit": 0.38,
+	"key": "win_mid", "lit_key": "win_mid_lit",
+}
+const STYLE_HIGH: Dictionary = {
+	"floor_h": 3.9, "bay": 3.4, "win_w": 2.9, "win_h": 3.0, "sill": 0.4,
+	"base_h": 5.0, "top_margin": 1.6, "lit": 0.30,
+	"key": "win_high", "lit_key": "win_high_lit",
+}
+
+# 合并网格的 surface 顺序（固定顺序便于对照 draw call）
+const SURF_ORDER: Array[String] = [
+	"plaster", "brick", "beige", "granite", "base", "roof", "trim",
+	"win_low", "win_low_lit", "win_mid", "win_mid_lit", "win_high", "win_high_lit",
+]
+
+var _surf: Dictionary = {}
 var _groups: Dictionary = {}
 var _plan_boxes: Array = []
+var _win_tex: Dictionary = {}
+var _lit_mats: Array[StandardMaterial3D] = []
+var _window_quads: int = 0
+
 
 func _ready() -> void:
-	for group in GROUPS:
+	for group in ["green", "street"]:
 		_groups[group] = []
+	for key in SURF_ORDER:
+		_surf[key] = Geo.new()
 	# 地标必须先于分区占位：旧顺序下 3 座地标全部与分区框重叠被跳过，
 	# Landmarks MultiMesh 为 0，城市天际线缺失。
 	_generate_landmarks()
 	_generate_districts()
 	_generate_street_fronts()
+	_build_blocks()
 	_build_multimeshes()
 	_build_real_ancient_houses()
+	GameState.time_changed.connect(_apply_night)
+	_apply_night(GameState.current_time)
+
 
 # ---------- 真实 GLB 古镇民居（GF7 / G4） ----------
 # 用已转换的 qhouse/House/老宅模型替换核心区纯几何体，保持 Placement 避让。
@@ -79,6 +110,7 @@ func _build_real_ancient_houses() -> void:
 				Placement.register("ancient_%d" % placed, box)
 				placed += 1
 	print("CITY real_ancient_houses=", placed, " assets=", Assets.stats())
+
 
 # ---------- 生成入口 ----------
 
@@ -400,7 +432,37 @@ func _generate_street_fronts() -> void:
 			_add("street", side * (Config.STREET_HALF_WIDTH - 0.1), 3.55,
 				(z0 + z1) * 0.5, 2.6, 0.30, (z1 - z0) + 1.0, tile)
 
-# ---------- 低层绘制工具 ----------
+# ---------- 楼体生成（立面 / 基座 / 屋面 / 设备 / 窗） ----------
+
+func _g(key: String) -> Geo:
+	return _surf[key]
+
+
+func _rng_for(x: float, z: float, h: float) -> RandomNumberGenerator:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + int(x * 13.0) * 7919 + int(z * 13.0) * 104729 + int(h * 7.0)
+	return rng
+
+
+func _style_of(group: String) -> Dictionary:
+	match group:
+		"mid": return STYLE_MID
+		"high", "landmark": return STYLE_HIGH
+		_: return STYLE_LOW
+
+
+func _wall_key(group: String, rng: RandomNumberGenerator) -> String:
+	match group:
+		"mid":
+			var mids: Array[String] = ["beige", "granite", "plaster"]
+			return mids[rng.randi_range(0, mids.size() - 1)]
+		"high", "landmark":
+			var highs: Array[String] = ["granite", "beige"]
+			return highs[rng.randi_range(0, highs.size() - 1)]
+		_:
+			var lows: Array[String] = ["plaster", "brick", "beige", "plaster"]
+			return lows[rng.randi_range(0, lows.size() - 1)]
+
 
 # 古镇核心（|x|<70 且 |z|<70）只保留低层暖色体块
 func _box(tier: String, x: float, cy: float, z: float, w: float, h: float, d: float, color: Color) -> void:
@@ -408,20 +470,170 @@ func _box(tier: String, x: float, cy: float, z: float, w: float, h: float, d: fl
 	var tint: Color = color
 	var height: float = h
 	var center_y: float = cy
+	var ancient: bool = false
 	if absf(x) < CORE_HALF and absf(z) < CORE_HALF:
 		group = "low"
 		tint = _ancient_color(x, z)
 		if height > Config.SKYLINE_LOW_MAX:
 			height = Config.SKYLINE_LOW_MAX
 			center_y = height * 0.5
-	var transform: Transform3D = Transform3D(Basis().scaled(Vector3(w, height, d)), Vector3(x, center_y, z))
-	_add_entry(group, transform, tint)
+		ancient = true
+	# 幕墙楼：墙色原本直接复用玻璃色（深蓝灰），整栋楼会发黑。
+	# 亮度低于 0.6 时提亮到浅色幕墙范围，保留一点原有色相。
+	elif group == "high" or group == "landmark" or group == "mid":
+		if tint.get_luminance() < 0.60:
+			tint = tint.lerp(Color(0.87, 0.88, 0.89, 1.0), 0.74)
+	if group == "green" or group == "street":
+		_add(group, x, center_y, z, w, height, d, tint)
+		return
+
+	var base_y: float = center_y - height * 0.5
+	var rng: RandomNumberGenerator = _rng_for(x, z, height)
+	if ancient:
+		_plain_wall("plaster", x, z, w, d, height, base_y, tint)
+		return
+	if height >= 5.0 and w >= 5.0 and d >= 5.0:
+		if (group == "high" or group == "landmark") and height >= 40.0:
+			_tower(group, x, z, w, d, height, base_y, tint, rng)
+		else:
+			_building(group, x, z, w, d, height, base_y, tint, rng, true)
+	else:
+		_plain_wall(_wall_key(group, rng), x, z, w, d, height, base_y, tint)
+
+
+func _plain_wall(key: String, x: float, z: float, w: float, d: float, h: float,
+		base_y: float, tint: Color) -> void:
+	var g: Geo = _g(key)
+	g.color = tint
+	g.box(Vector3(x, base_y + h * 0.5, z), Vector3(w, h, d))
+
+
+# 一栋完整楼：主体 + 石材基座 + 女儿墙压顶 + 屋顶设备 + 四立面窗
+func _building(group: String, x: float, z: float, w: float, d: float, h: float,
+		base_y: float, tint: Color, rng: RandomNumberGenerator, equipment: bool) -> void:
+	var style: Dictionary = _style_of(group)
+	var wall: Geo = _g(_wall_key(group, rng))
+	wall.color = tint
+	wall.box(Vector3(x, base_y + h * 0.5, z), Vector3(w, h, d))
+
+	# 底层基座：外凸 0.15m 的深色石材腰线，把「单色盒子」压出层次
+	var base: Geo = _g("base")
+	base.color = tint.lerp(Color(0.30, 0.29, 0.28, 1.0), 0.72)
+	var bh: float = minf(float(style["base_h"]), h * 0.16)  # 基座占比过高会把窗带挤到楼顶
+	base.box(Vector3(x, base_y + bh * 0.5, z), Vector3(w + 0.3, bh, d + 0.3))
+
+	# 女儿墙 / 屋面压顶
+	var roof: Geo = _g("roof")
+	roof.color = tint.lerp(Color(0.20, 0.21, 0.23, 1.0), 0.80)
+	roof.box(Vector3(x, base_y + h + 0.25, z), Vector3(w + 0.4, 0.5, d + 0.4))
+
+	# 屋顶设备：空调机组 / 楼梯间 / 水箱
+	if equipment:
+		var trim: Geo = _g("trim")
+		trim.color = Color(0.36, 0.38, 0.40, 1.0)
+		var count: int = rng.randi_range(1, 3)
+		for _k in range(count):
+			var ew: float = rng.randf_range(1.2, maxf(1.3, minf(4.0, w * 0.4)))
+			var ed: float = rng.randf_range(1.2, maxf(1.3, minf(4.0, d * 0.4)))
+			var eh: float = rng.randf_range(0.8, 2.4)
+			var ex: float = x + rng.randf_range(-1.0, 1.0) * maxf(0.0, w * 0.5 - ew * 0.5 - 0.6)
+			var ez: float = z + rng.randf_range(-1.0, 1.0) * maxf(0.0, d * 0.5 - ed * 0.5 - 0.6)
+			trim.box(Vector3(ex, base_y + h + 0.5 + eh * 0.5, ez), Vector3(ew, eh, ed))
+
+	_facade_windows(x, z, w, d, h, base_y, style, rng)
+
+
+# 高层：下部体块 + 上部收分体块 + 顶部机房，避免一根直筒
+func _tower(group: String, x: float, z: float, w: float, d: float, h: float,
+		base_y: float, tint: Color, rng: RandomNumberGenerator) -> void:
+	var split: float = h * rng.randf_range(0.62, 0.78)
+	_building(group, x, z, w, d, split, base_y, tint, rng, false)
+	var w2: float = w * rng.randf_range(0.72, 0.86)
+	var d2: float = d * rng.randf_range(0.72, 0.86)
+	_building(group, x, z, w2, d2, h - split, base_y + split,
+		tint.lerp(Color.WHITE, 0.06), rng, false)
+	var trim: Geo = _g("trim")
+	trim.color = Color(0.34, 0.36, 0.38, 1.0)
+	trim.box(Vector3(x, base_y + h + 2.0, z), Vector3(w2 * 0.45, 3.0, d2 * 0.45))
+
+
+func _facade_windows(x: float, z: float, w: float, d: float, h: float, base_y: float,
+		style: Dictionary, rng: RandomNumberGenerator) -> void:
+	var floor_h: float = float(style["floor_h"])
+	var bay: float = float(style["bay"])
+	var win_w: float = float(style["win_w"])
+	var win_h: float = float(style["win_h"])
+	var sill: float = float(style["sill"])
+	var bh: float = minf(float(style["base_h"]), h * 0.16)  # 基座占比过高会把窗带挤到楼顶
+	var top: float = float(style["top_margin"])
+	var y0: float = base_y + bh
+	var y1: float = base_y + h - top
+	var floors: int = int(floor((y1 - y0) / floor_h))
+	if floors < 1:
+		return
+	var dark: Geo = _g(str(style["key"]))
+	var lit: Geo = _g(str(style["lit_key"]))
+	var lit_ratio: float = float(style["lit"])
+	var off: float = 0.05
+	for face in range(4):
+		var extent: float = d if face < 2 else w
+		var bays: int = maxi(1, int(round(extent / bay)))
+		var step: float = extent / float(bays)
+		var ww: float = minf(win_w, step - 0.6)
+		if ww < 0.6:
+			continue
+		for f in range(floors):
+			var cy: float = y0 + float(f) * floor_h + sill + win_h * 0.5
+			if cy + win_h * 0.5 > y1:
+				break
+			for b in range(bays):
+				var uc: float = -extent * 0.5 + (float(b) + 0.5) * step
+				var g: Geo = lit if rng.randf() < lit_ratio else dark
+				_window_quad(g, face, x, z, w, d, uc, cy, ww, win_h, off)
+				_window_quads += 1
+
+
+# face：0=+X 1=-X 2=+Z 3=-Z；uc 为沿立面方向相对立面中心的偏移
+func _window_quad(g: Geo, face: int, x: float, z: float, w: float, d: float,
+		uc: float, cy: float, ww: float, wh: float, off: float) -> void:
+	var px: float = 0.0
+	var pz: float = 0.0
+	var n: Vector3 = Vector3.UP
+	var ux: float = 0.0
+	var uz: float = 0.0
+	match face:
+		0:
+			px = x + w * 0.5 + off
+			pz = z + uc
+			n = Vector3.RIGHT
+			uz = 1.0
+		1:
+			px = x - w * 0.5 - off
+			pz = z + uc
+			n = Vector3.LEFT
+			uz = 1.0
+		2:
+			pz = z + d * 0.5 + off
+			px = x + uc
+			n = Vector3.BACK
+			ux = 1.0
+		_:
+			pz = z - d * 0.5 - off
+			px = x + uc
+			n = Vector3.FORWARD
+			ux = 1.0
+	var hw: float = ww * 0.5
+	var hh: float = wh * 0.5
+	g.quad(
+		Vector3(px - ux * hw, cy - hh, pz - uz * hw),
+		Vector3(px + ux * hw, cy - hh, pz + uz * hw),
+		Vector3(px + ux * hw, cy + hh, pz + uz * hw),
+		Vector3(px - ux * hw, cy + hh, pz - uz * hw),
+		n, Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, 0.0))
+
 
 func _add(group: String, x: float, cy: float, z: float, w: float, h: float, d: float, color: Color) -> void:
 	var transform: Transform3D = Transform3D(Basis().scaled(Vector3(w, h, d)), Vector3(x, cy, z))
-	_add_entry(group, transform, color)
-
-func _add_entry(group: String, transform: Transform3D, color: Color) -> void:
 	var entries: Array = _groups[group]
 	entries.append({"transform": transform, "color": color})
 
@@ -482,7 +694,136 @@ func _plan_color(kind: String, tier: String) -> Color:
 			return Config.COL_WALL
 		_: return Config.COL_WALL
 
-# ---------- MultiMesh 提交 ----------
+# ---------- 材质 ----------
+
+# 程序化窗贴图：[albedo, emission_mask]。窗框 + 玻璃 + 竖横梃。
+func _window_textures(style: String) -> Array:
+	if _win_tex.has(style):
+		return _win_tex[style]
+	var frame: Color = Color(0.86, 0.84, 0.80, 1.0)
+	var glass: Color = Color(0.16, 0.20, 0.24, 1.0)
+	var vdiv: int = 2
+	var hdiv: int = 2
+	match style:
+		"mid":
+			frame = Color(0.32, 0.34, 0.37, 1.0)
+			glass = Color(0.14, 0.19, 0.25, 1.0)
+		"high":
+			frame = Color(0.22, 0.26, 0.30, 1.0)
+			glass = Color(0.12, 0.20, 0.30, 1.0)
+			vdiv = 3
+	var size: int = 64
+	var inset: int = 4
+	var line: int = 2
+	var albedo: Image = Image.create(size, size, true, Image.FORMAT_RGB8)
+	var emit: Image = Image.create(size, size, true, Image.FORMAT_RGB8)
+	for y in range(size):
+		for x in range(size):
+			var in_glass: bool = x >= inset and x < size - inset and y >= inset and y < size - inset
+			var mullion: bool = false
+			if in_glass:
+				for k in range(1, vdiv):
+					var cx: int = inset + int(round(float(size - inset * 2) * float(k) / float(vdiv)))
+					if absi(x - cx) < line:
+						mullion = true
+				for k in range(1, hdiv):
+					var cy: int = inset + int(round(float(size - inset * 2) * float(k) / float(hdiv)))
+					if absi(y - cy) < line:
+						mullion = true
+			if not in_glass or mullion:
+				albedo.set_pixel(x, y, frame)
+				emit.set_pixel(x, y, Color(0.0, 0.0, 0.0, 1.0))
+			else:
+				albedo.set_pixel(x, y, glass)
+				emit.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+	albedo.generate_mipmaps()
+	emit.generate_mipmaps()
+	var pair: Array = [ImageTexture.create_from_image(albedo), ImageTexture.create_from_image(emit)]
+	_win_tex[style] = pair
+	return pair
+
+
+func _window_material(style: String, lit: bool) -> StandardMaterial3D:
+	var tex: Array = _window_textures(style)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = tex[0]
+	mat.metallic = 0.35
+	mat.roughness = 0.22
+	if lit:
+		mat.emission_enabled = true
+		mat.emission_texture = tex[1]
+		mat.emission = Color(1.0, 0.86, 0.62, 1.0)
+		mat.emission_energy_multiplier = 0.0
+		_lit_mats.append(mat)
+	return mat
+
+
+func _wall_material(set_name: String, tiling: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = Assets.pbr_material(set_name, Color.WHITE, 0.92).duplicate() as StandardMaterial3D
+	mat.metallic = 0.0
+	# 楼体是程序化拼的盒子，尺寸从 6m 到 100m 都有；
+	# 用世界坐标三平面投影，墙面密度与楼体尺寸无关，不会被按长宽比拉伸。
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(tiling, tiling, tiling)
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+
+func _flat_material(roughness: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color.WHITE
+	mat.roughness = roughness
+	mat.metallic = 0.0
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	return mat
+
+
+func _material_for(key: String) -> Material:
+	match key:
+		"plaster": return _wall_material("plaster", 0.35)
+		"brick": return _wall_material("brick", 0.40)
+		"beige": return _wall_material("beige_wall", 0.35)
+		# 高层幕墙：浅色涂料 + 顶点色区分楼栋。granite 粗颗粒在 3m 平铺下是显眼的噪点斑块，
+		# granite_tile（石材分格）本身是深色石材，叠上深色顶点色后整栋楼发黑。
+		"granite": return _wall_material("plaster", 0.30)
+		"base": return _wall_material("granite_tile", 0.40)
+		"roof": return _flat_material(0.9)
+		"trim": return _flat_material(0.6)
+		"win_low": return _window_material("low", false)
+		"win_low_lit": return _window_material("low", true)
+		"win_mid": return _window_material("mid", false)
+		"win_mid_lit": return _window_material("mid", true)
+		"win_high": return _window_material("high", false)
+		"win_high_lit": return _window_material("high", true)
+	return _flat_material(0.8)
+
+
+func _apply_night(preset: String) -> void:
+	if not Config.TIME_PRESETS.has(preset):
+		return
+	var n: float = float(Config.TIME_PRESETS[preset]["night"])
+	for mat in _lit_mats:
+		mat.emission_energy_multiplier = n * 2.6
+
+
+# ---------- 网格提交 ----------
+
+func _build_blocks() -> void:
+	if blocks == null:
+		return
+	var mesh: ArrayMesh = ArrayMesh.new()
+	for key in SURF_ORDER:
+		var g: Geo = _surf[key]
+		if g.is_empty():
+			continue
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, g.arrays())
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _material_for(key))
+	blocks.mesh = mesh
+	print("CITY blocks surfaces=", mesh.get_surface_count(), " window_quads=", _window_quads)
+
 
 func _build_multimeshes() -> void:
 	var box_mesh: BoxMesh = BoxMesh.new()
@@ -494,32 +835,9 @@ func _build_multimeshes() -> void:
 	cyl_mesh.radial_segments = 12
 	cyl_mesh.rings = 1
 
-	# 与 web 版 materials.js 材质表对齐：plaster repeat2 / granite repeat2。
-	# 旧代码把 roof 的 normal/rough 与 plaster 的 albedo 混搭，是「建筑材质不对」的直接原因。
-	_commit(tier_low, "low", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
-	_commit(tier_mid, "mid", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
-	_commit(tier_high, "high", box_mesh, _pbr("granite", 0.90, 0.0, 2.0))
-	var lm_mat: StandardMaterial3D = _pbr("granite", 0.90, 0.0, 2.0)
-	lm_mat.emission_enabled = true
-	lm_mat.emission = Config.COL_LANTERN
-	# 只做轻微轮廓辉光：0.9 会让整栋地标变成纯橙黄柱子，压过玻璃体块
-	lm_mat.emission_energy_multiplier = 0.12
-	_commit(landmarks, "landmark", box_mesh, lm_mat)
 	_commit(green, "green", cyl_mesh, _mat(0.96, 0.0))
-	_commit(street_fronts, "street", box_mesh, _pbr("plaster", 0.95, 0.0, 2.0))
+	_commit(street_fronts, "street", box_mesh, _wall_material("plaster", 0.35))
 
-func _pbr(set_name: String, roughness: float, metallic: float, tiling: float = 2.0) -> StandardMaterial3D:
-	# duplicate() 避免修改污染 Assets 的共享缓存
-	var mat: StandardMaterial3D = Assets.pbr_material(set_name, Color.WHITE, roughness).duplicate() as StandardMaterial3D
-	mat.metallic = metallic
-	# 楼体是 BoxMesh（每面 UV 0..1），从 6m 到 60m 的体块共用一个 uv1_scale 时
-	# 贴图会被按长宽比拉伸；改用世界坐标三平面投影，墙面密度与楼体尺寸无关。
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = true
-	mat.uv1_scale = Vector3(0.35, 0.35, 0.35)
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	return mat
 
 func _mat(roughness: float, metallic: float, emission: Color = Color.BLACK, energy: float = 0.0) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -534,6 +852,7 @@ func _mat(roughness: float, metallic: float, emission: Color = Color.BLACK, ener
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat
+
 
 func _commit(node: MultiMeshInstance3D, group: String, mesh: Mesh, mat: StandardMaterial3D) -> void:
 	var entries: Array = _groups[group]

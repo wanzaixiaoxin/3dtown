@@ -5,13 +5,7 @@
 [node name="City" type="Node3D"]
 script = ExtResource("1_city")
 
-[node name="TierLow" type="MultiMeshInstance3D" parent="."]
-
-[node name="TierMid" type="MultiMeshInstance3D" parent="."]
-
-[node name="TierHigh" type="MultiMeshInstance3D" parent="."]
-
-[node name="Landmarks" type="MultiMeshInstance3D" parent="."]
+[node name="Blocks" type="MeshInstance3D" parent="."]
 
 [node name="Green" type="MultiMeshInstance3D" parent="."]
 

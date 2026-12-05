@@ -10,6 +10,7 @@ extends Node3D
 @onready var plaza: MeshInstance3D = $Plaza
 @onready var wall: MeshInstance3D = $Wall
 @onready var street_paving: MeshInstance3D = $StreetPaving
+@onready var markings: MeshInstance3D = $Markings
 @onready var floor_body: StaticBody3D = $FloorBody
 @onready var floor_shape: CollisionShape3D = $FloorBody/FloorShape
 
@@ -36,7 +37,8 @@ func _ready() -> void:
 	base.position.y = Config.GROUND_Y - 0.02
 
 	roads.mesh = _merge_boxes(_road_boxes(span), ROAD_TILE)
-	roads.material_override = _mat(Color(0.96, 0.97, 0.99, 1.0), 0.98, "stone")
+	# 柏油路面：程序化沥青颗粒贴图。旧实现用石板 PBR，城市道路看起来像人行广场。
+	roads.material_override = _asphalt_material()
 
 	plaza.mesh = _disc_world(Config.PLAZA_RADIUS, PLAZA_TILE, 48)
 	plaza.material_override = _mat(Color(0.95, 0.92, 0.88, 1.0), 0.98, "stone")
@@ -51,6 +53,11 @@ func _ready() -> void:
 	street_paving.material_override = _mat(Color(0.93, 0.90, 0.86, 1.0), 0.98, "stone")
 	street_paving.position.y = Config.PAVING_SURFACE_Y
 
+	# 车道标线：中心线 / 车道分隔线 / 边线 / 停止线 / 斑马线
+	# 标线网格自带两个 surface 的材质（白 / 黄），不要再设 material_override。
+	if markings != null:
+		markings.mesh = _build_markings(span)
+
 	# 地板碰撞：BoxShape3D 顶面与 GROUND_Y 对齐，玩家落在这里
 	var floor_box: BoxShape3D = BoxShape3D.new()
 	floor_box.size = Vector3(span, 2.0, span)
@@ -62,16 +69,16 @@ func _ready() -> void:
 func _road_boxes(span: float) -> Array[Transform3D]:
 	var boxes: Array[Transform3D] = []
 	for line in Config.ROAD_LINES:
-		var width: float = Config.ROAD_WIDTH_MAIN if absf(line) < 0.01 else Config.ROAD_WIDTH_MINOR
+		var width: float = Config.road_width(line)
 		# 纵向道路
 		boxes.append(Transform3D(
 			Basis().scaled(Vector3(width, 0.04, span)),
 			Vector3(line, Config.ROAD_SURFACE_Y, 0.0),
 		))
-		# 横向道路
+		# 横向道路：比纵向低 4mm，避免十字路口两块共面沥青 z-fighting
 		boxes.append(Transform3D(
 			Basis().scaled(Vector3(span, 0.04, width)),
-			Vector3(0.0, Config.ROAD_SURFACE_Y, line),
+			Vector3(0.0, Config.ROAD_SURFACE_Y - 0.004, line),
 		))
 	return boxes
 
@@ -80,7 +87,7 @@ func _register_reserved(span: float) -> void:
 	var road_y: float = Config.GROUND_Y
 	var road_h: float = 1.0
 	for line in Config.ROAD_LINES:
-		var width: float = Config.ROAD_WIDTH_MAIN if absf(line) < 0.01 else Config.ROAD_WIDTH_MINOR
+		var width: float = Config.road_width(line)
 		Placement.register("road_v_%s" % str(line),
 			AABB(Vector3(line - width * 0.5, road_y, -span * 0.5),
 				Vector3(width, road_h, span)), true)
@@ -160,6 +167,181 @@ func _mat(color: Color, roughness: float, set_name: String = "") -> StandardMate
 	# 这些是普通 MeshInstance3D（无 instance color），开 vertex_color_use_as_albedo
 	# 只会引入无意义的顶点色相乘，去掉以免路面被乘暗。
 	return mat
+
+# ---------- 柏油路面 ----------
+# 程序化沥青：细噪点 + 少量亮骨料 + 少量暗坑，另生成一张法线贴图。
+# 工程里没有沥青贴图，用石板 PBR 会让城市道路看起来像人行广场。
+func _asphalt_material() -> StandardMaterial3D:
+	var size: int = 256
+	var img: Image = Image.create(size, size, true, Image.FORMAT_RGB8)
+	var nimg: Image = Image.create(size, size, true, Image.FORMAT_RGB8)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + 77
+	var h: PackedFloat32Array = PackedFloat32Array()
+	h.resize(size * size)
+	for y in range(size):
+		for x in range(size):
+			var n: float = rng.randf()
+			var v: float = 0.185 + n * 0.075
+			if n > 0.962:
+				v += 0.17
+			elif n < 0.05:
+				v -= 0.06
+			h[y * size + x] = v
+	for y in range(size):
+		for x in range(size):
+			var v: float = h[y * size + x]
+			img.set_pixel(x, y, Color(v, v, v * 1.03))
+			var xl: int = (x - 1 + size) % size
+			var xr: int = (x + 1) % size
+			var yu: int = (y - 1 + size) % size
+			var yd: int = (y + 1) % size
+			var dx: float = (h[y * size + xr] - h[y * size + xl]) * 2.2
+			var dy: float = (h[yd * size + x] - h[yu * size + x]) * 2.2
+			var nrm: Vector3 = Vector3(-dx, -dy, 1.0).normalized()
+			nimg.set_pixel(x, y, Color(nrm.x * 0.5 + 0.5, nrm.y * 0.5 + 0.5, nrm.z * 0.5 + 0.5))
+	img.generate_mipmaps()
+	nimg.generate_mipmaps()
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.normal_enabled = true
+	mat.normal_texture = ImageTexture.create_from_image(nimg)
+	mat.normal_scale = 0.7
+	mat.roughness = 0.92
+	mat.metallic = 0.0
+	return mat
+
+# ---------- 车道标线 ----------
+const COL_MARK_WHITE: Color = Color(0.93, 0.93, 0.90, 1.0)
+const COL_MARK_YELLOW: Color = Color(0.93, 0.74, 0.18, 1.0)
+
+func _marking_material(color: Color) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.62
+	mat.metallic = 0.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
+
+func _build_markings(span: float) -> ArrayMesh:
+	var white: Geo = Geo.new()
+	var yellow: Geo = Geo.new()
+	var half: float = span * 0.5
+	for line in Config.ROAD_LINES:
+		var width: float = Config.road_width(line)
+		# x=0 是古镇步行街廊道：不画机动车标线
+		if absf(line) > 0.01:
+			_road_markings(white, yellow, line, width, true, half)
+		# z=0 横贯全城，穿过中心广场：标线在广场处断开
+		_road_markings(white, yellow, line, width, false, half)
+	var mesh: ArrayMesh = ArrayMesh.new()
+	for pair in [[white, COL_MARK_WHITE], [yellow, COL_MARK_YELLOW]]:
+		var g: Geo = pair[0]
+		if g.is_empty():
+			continue
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, g.arrays())
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _marking_material(pair[1]))
+	return mesh
+
+# 一条道路的全部标线。vertical=true 表示道路沿 z 延伸、位于 x=line；
+# u 为沿路方向坐标，v 为横向偏移（相对中线）。
+func _road_markings(white: Geo, yellow: Geo, line: float, width: float, vertical: bool, half: float) -> void:
+	var y: float = Config.MARK_Y
+	var main: bool = width > 12.0
+	# 右行制下「沿 +u 行驶」的右侧符号（Godot 右手系）：
+	# 纵向路（沿 z）沿 +z 行驶时右侧是 -x → v 为负；横向路（沿 x）沿 +x 行驶时右侧是 +z → v 为正。
+	var right_sign: float = -1.0 if vertical else 1.0
+	# 车道线在停止线前断开，不能压到斑马线上
+	var line_gap: float = Config.STOP_LINE_OFFSET + Config.STOP_LINE_W + 0.4
+
+	# 与横向/纵向道路的交叉口缺口
+	var gaps: Array = []
+	for other in Config.ROAD_LINES:
+		var ow: float = Config.road_width(other)
+		gaps.append([other - ow * 0.5, other + ow * 0.5, other])
+	if absf(line) < 0.01:
+		# z=0 穿过中心广场：广场范围内不画线
+		gaps.append([-Config.PLAZA_RADIUS - 1.5, Config.PLAZA_RADIUS + 1.5, 0.0])
+	gaps.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+
+	var cursor: float = -half
+	for gap in gaps:
+		var g0: float = float(gap[0])
+		var g1: float = float(gap[1])
+		var cross: float = float(gap[2])
+		var is_plaza: bool = absf(line) < 0.01 and absf(cross) < 0.01
+		var gap_len: float = 0.0 if is_plaza else line_gap
+		if g0 - gap_len > cursor:
+			_segment_lines(white, yellow, line, width, vertical, y, cursor, g0 - gap_len, main)
+		# 斑马线 + 停止线
+		if not is_plaza:
+			_zebra(white, line, width, vertical, y, g0 - Config.ZEBRA_OFFSET - Config.ZEBRA_LEN,
+				g0 - Config.ZEBRA_OFFSET)
+			_zebra(white, line, width, vertical, y, g1 + Config.ZEBRA_OFFSET,
+				g1 + Config.ZEBRA_OFFSET + Config.ZEBRA_LEN)
+			if Config.is_traffic_road(line) and Config.is_traffic_road(cross):
+				var stop_u0: float = g0 - Config.STOP_LINE_OFFSET - Config.STOP_LINE_W
+				_mark(white, line, vertical, y, stop_u0, stop_u0 + Config.STOP_LINE_W,
+					0.0, right_sign * (width * 0.5 - 0.5))
+				var stop_u1: float = g1 + Config.STOP_LINE_OFFSET
+				_mark(white, line, vertical, y, stop_u1, stop_u1 + Config.STOP_LINE_W,
+					0.0, -right_sign * (width * 0.5 - 0.5))
+		cursor = maxf(cursor, g1 + gap_len)
+	if cursor < half:
+		_segment_lines(white, yellow, line, width, vertical, y, cursor, half, main)
+
+func _segment_lines(white: Geo, yellow: Geo, line: float, width: float, vertical: bool,
+		y: float, u0: float, u1: float, main: bool) -> void:
+	if u1 - u0 < 2.0:
+		return
+	var edge: float = width * 0.5 - 0.4
+	# 边线（白色实线）
+	_mark(white, line, vertical, y, u0, u1, -edge - Config.LINE_W, -edge)
+	_mark(white, line, vertical, y, u0, u1, edge, edge + Config.LINE_W)
+	if main:
+		# 主干道：中心双黄实线 + 两侧白色虚线车道分隔
+		_mark(yellow, line, vertical, y, u0, u1, -0.27, -0.13)
+		_mark(yellow, line, vertical, y, u0, u1, 0.13, 0.27)
+		_dashes(white, line, vertical, y, u0, u1, -Config.LANE_WIDTH - Config.LINE_W * 0.5,
+			-Config.LANE_WIDTH + Config.LINE_W * 0.5)
+		_dashes(white, line, vertical, y, u0, u1, Config.LANE_WIDTH - Config.LINE_W * 0.5,
+			Config.LANE_WIDTH + Config.LINE_W * 0.5)
+	else:
+		# 次干道：中心单黄虚线
+		_dashes(yellow, line, vertical, y, u0, u1, -Config.LINE_W * 0.5, Config.LINE_W * 0.5)
+
+func _dashes(g: Geo, line: float, vertical: bool, y: float, u0: float, u1: float,
+		v0: float, v1: float) -> void:
+	var u: float = u0 + 1.0
+	while u + Config.DASH_LEN <= u1 - 1.0:
+		_mark(g, line, vertical, y, u, u + Config.DASH_LEN, v0, v1)
+		u += Config.DASH_LEN + Config.DASH_GAP
+
+# 斑马线：条纹沿行驶方向拉长，沿横向等距排列
+func _zebra(g: Geo, line: float, width: float, vertical: bool, y: float, u0: float, u1: float) -> void:
+	var v: float = -width * 0.5 + 0.5
+	var limit: float = width * 0.5 - 0.5
+	while v + Config.ZEBRA_STRIPE <= limit:
+		_mark(g, line, vertical, y, u0, u1, v, v + Config.ZEBRA_STRIPE)
+		v += Config.ZEBRA_STRIPE + Config.ZEBRA_GAP
+
+func _mark(g: Geo, line: float, vertical: bool, y: float, u0: float, u1: float,
+		v0: float, v1: float) -> void:
+	var p0: Vector3
+	var p1: Vector3
+	var p2: Vector3
+	var p3: Vector3
+	if vertical:
+		p0 = Vector3(line + v0, y, u0)
+		p1 = Vector3(line + v1, y, u0)
+		p2 = Vector3(line + v1, y, u1)
+		p3 = Vector3(line + v0, y, u1)
+	else:
+		p0 = Vector3(u0, y, line + v0)
+		p1 = Vector3(u1, y, line + v0)
+		p2 = Vector3(u1, y, line + v1)
+		p3 = Vector3(u0, y, line + v1)
+	g.quad(p0, p1, p2, p3, Vector3.UP)
 
 # 世界空间平面投影 UV：按面法线选两个轴，UV = 世界坐标 / tile（米）
 func _world_uv(p: Vector3, n: Vector3, tile: float) -> Vector2:
@@ -267,7 +449,9 @@ func _merge_boxes(transforms: Array[Transform3D], tile: float = 4.0) -> ArrayMes
 				tangents.append_array([tangent.x, tangent.y, tangent.z, 1.0])
 				# 世界空间 UV：旧实现完全没有 ARRAY_TEX_UV，贴图被采成单像素并拉成条纹。
 				uvs.append(_world_uv(v, normal, tile))
-			indices.append_array([start, start + 1, start + 2, start, start + 2, start + 3])
+			# Godot 正面为顺时针：(p1-p0)×(p2-p0) 与外法线反向时才是正面，
+			# 所以索引取 [0,2,1] / [0,3,2]。旧顺序会让顶面被剔除、只看到盒底内侧。
+			indices.append_array([start, start + 2, start + 1, start, start + 3, start + 2])
 
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals

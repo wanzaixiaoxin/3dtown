@@ -74,7 +74,7 @@ func _pool_transform(x: float, z: float, yaw: float) -> Transform3D:
 	var flat: Basis = Basis(Vector3.RIGHT, -PI * 0.5)
 	var spin: Basis = Basis(Vector3.UP, yaw)
 	return Transform3D(
-		spin * flat.scaled(Vector3(9.0, 5.0, 1.0)),
+		spin * flat * Basis.from_scale(Vector3(9.0, 5.0, 1.0)),
 		Vector3(x, 0.10, z),
 	)
 
