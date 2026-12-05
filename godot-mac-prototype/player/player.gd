@@ -5,6 +5,10 @@ extends CharacterBody3D
 
 const RADIUS: float = 0.38
 const EYE_HEIGHT: float = 1.66
+# 第一人称视野：Godot Camera3D.fov 是「垂直」视角（keep_aspect = KEEP_HEIGHT）。
+# 默认 75° 垂直视角在 16:9 下水平视角达 107°，是超广角：画面两侧被拉伸，
+# 地面看起来像在往上爬。真实人眼舒适区是垂直 55~60°，这里取 58°。
+const FP_FOV: float = 58.0
 const WALK_SPEED: float = 2.4
 const RUN_SPEED: float = 5.2
 const JUMP_SPEED: float = 6.4
@@ -23,7 +27,15 @@ func _ready() -> void:
 	capsule.radius = RADIUS
 	capsule.height = EYE_HEIGHT
 	shape.shape = capsule
-	camera.position.y = EYE_HEIGHT - RADIUS
+	# 胶囊高 EYE_HEIGHT、中心在胶囊中点，脚底 = position.y - EYE_HEIGHT/2。
+	# 眼睛离脚底 EYE_HEIGHT，所以相机相对胶囊中心 = EYE_HEIGHT/2。
+	camera.position.y = EYE_HEIGHT * 0.5
+	# 相机必须水平朝前：pitch=0 时视线平行于地面，地平线才在画面正中。
+	# 旧实现没设 fov，用了引擎默认 75°，导致超广角 + 地面像上坡。
+	camera.fov = FP_FOV
+	camera.near = 0.08
+	camera.far = 2000.0
+	camera.rotation = Vector3(_pitch, _yaw, 0.0)
 	position = Vector3(0.0, 1.0, 210.0)
 	floor_snap_length = 0.3
 	GameState.view_changed.connect(_on_view_changed)

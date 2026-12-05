@@ -509,4 +509,28 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 锦鲤只有 5 种底色 + 程序化斑纹，没有真实品种花纹。
 - 动物仍只有「走 / 站 / 小跑」三种状态，缺少吃草、蹭痒等行为（受源资产动画集限制）。
 
+## 15. 招牌文字方向 / 样式多样化 / 第一人称视角（2026-12-05）
+
+### 15.1 用户提出的三个问题
+
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| **很多字是反着的** | ① `quad()` 的 UV v 方向与 Godot 纹理坐标（v 向下）相反，招牌正面文字上下颠倒；② 背面幌旗的 u 方向没有镜像补偿，从街对面看是左右反转 | `pedestrian/pedestrian.gd` 招牌正面改传 `v_bot → v_top` 的 UV，背面幌旗同时翻转 u；文字实测 NCC 10/10 约 0.99 |
+| **招牌样式单一，不够接地气** | 所有店铺共用同一张店招图集，只有业态文字在变 | 新增 6 套店招样式（`shop_sign_0..5.png`），加竖招牌（`shop_vsign.png`）、对联（`shop_couplet.png`）、促销横幅（`shop_promo.png`）；`config.gd` 集中声明样式数、图集 cell 与 gutter；样式按 `(index*5 + side)` 轮换，同排店铺不重样 |
+| **第一人称像超广角、地面像上坡** | `Camera3D.fov` 是垂直视角，设成 75° 时 16:9 下水平约 107°，边缘拉伸严重；相机放在眼高全量位置且 pitch 未归零，产生地面抬升错觉 | `player/player.gd` 改 `FP_FOV=58°`、`near=0.08`、`far=2000`，相机位置降到眼高中线并显式清零 pitch；三张机位截图复查地平线水平、砖块透视自然 |
+
+### 15.2 验收数据（2026-12-05）
+
+- 冻结编号 **33/33 = 100%**；引擎导入零错误；Godot 工程自检加载规格后 **0 错误 / 1 建议性警告**（inputMap 未定义逻辑动作）。
+- 基准（2560×1440，pixel_scale 0.7，360 帧）：`fps=67.0`、`frame_ms=14.90`、`draw_calls=101`、`primitives=216444`；`PEDESTRIAN real_shops=50`、`NPC 48/48 人 + 16/16 动物`、`POND koi=22 goldfish=18` 全部落地。
+- 导出 `build/Town.app` **367MB** Universal（可执行 162MB），180 帧启动零 ERROR/SCRIPT/Parse。
+- 引擎内截图验收 17 张：街景全景、`sg_row_w/e`、`sg_style_0..5`（6 种样式齐全）、竖招牌 / 对联 / 促销横幅特写、第一人称街景 / 马路 / 俯地、夜间街景；文字均正向可读，无镜像反转。
+- 截图脚本 `tools/capture_signs.gd/.tscn` 落盘，可直接复跑复验。
+
+### 15.3 未闭合
+
+- 招牌图集由 `SubViewport` 程序化生成后落盘为 PNG，字体回退依赖机器上的宋体/黑体。
+- 竖招牌 / 对联目前只覆盖部分店铺（`index % 4`、`index % 3`），不是每家都有。
+- 第一人称偶发有 NPC 贴近相机时短暂遮挡视野（属正常行走路径，非穿模）。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

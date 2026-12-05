@@ -5,11 +5,12 @@
 ## 运行
 
 ```bash
-# 编辑器打开工程
-/Applications/Godot.app/Contents/MacOS/Godot --path /Users/cangshanmuxue/3dtown/godot-mac-prototype
+# 编辑器打开工程（GODOT 指向本机 Godot 4.7.2-stable 可执行文件）
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+"$GODOT" --path .
 
 # 导出 Mac 应用
-/Applications/Godot.app/Contents/MacOS/Godot --headless --path . \
+"$GODOT" --headless --path . \
   --export-release "macOS" ../build/Town.app
 ```
 

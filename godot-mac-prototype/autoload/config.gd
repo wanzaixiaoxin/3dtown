@@ -164,11 +164,63 @@ const COL_GREEN: Color = Color(0.180, 0.320, 0.200, 1.0)
 
 # 店铺 8 业态
 const SHOP_TYPES: Array = ["酒", "茶", "布", "药", "客栈", "米", "瓷", "书"]
+# 8 业态主色（与 pedestrian.gd 的 SHOP_COLORS 同源，供贴图生成器用）
+const SHOP_COLORS: Array[Color] = [
+	Color(0.6196, 0.2471, 0.1961, 1.0), # 酒
+	Color(0.2471, 0.4392, 0.3294, 1.0), # 茶
+	Color(0.3216, 0.4196, 0.6157, 1.0), # 布
+	Color(0.3216, 0.4549, 0.2627, 1.0), # 药
+	Color(0.5765, 0.3608, 0.2078, 1.0), # 客栈
+	Color(0.6392, 0.4824, 0.2078, 1.0), # 米
+	Color(0.2235, 0.4549, 0.4824, 1.0), # 瓷
+	Color(0.4118, 0.3176, 0.5137, 1.0), # 书
+]
 const SHOP_NAMES: Array = [
 	"醉仙酒馆", "清风茶肆", "锦绣布庄", "回春药铺",
 	"悦来客栈", "丰年米行", "青瓷雅集", "文渊书肆",
 ]
 const SHOP_Z_POSITIONS: int = 26
+
+# ---------- 招牌样式（每种样式一张贴图，8 业态各占一行，行间留 GUTTER 防 mipmap 串色） ----------
+const SIGN_STYLE_COUNT: int = 6
+const SIGN_CELL_W: float = 1024.0
+const SIGN_CELL_H: float = 320.0
+const SIGN_GUTTER: float = 32.0
+const SIGN_ATLAS_W: float = 1024.0
+const SIGN_ATLAS_H: float = 8.0 * (320.0 + 32.0)
+# 幌旗（单字，竖长 0.70×1.50m）：4 列 × 2 行
+const FLAG_CELL_W: float = 352.0
+const FLAG_CELL_H: float = 752.0
+const FLAG_GUTTER: float = 24.0
+const FLAG_ATLAS_W: float = 4.0 * 352.0 + 3.0 * 24.0
+const FLAG_ATLAS_H: float = 2.0 * (752.0 + 24.0)
+# 竖招牌（竖排店名）：4 列 × 2 行
+const VSIGN_CELL_W: float = 256.0
+const VSIGN_CELL_H: float = 1024.0
+const VSIGN_GUTTER: float = 24.0
+const VSIGN_ATLAS_W: float = 4.0 * 256.0 + 3.0 * 24.0
+const VSIGN_ATLAS_H: float = 2.0 * (1024.0 + 24.0)
+# 促销横幅（接地气）：6 条一行一条
+const PROMO_TEXTS: Array = [
+	"开业大吉", "清仓大甩卖", "特价促销", "新品上市", "全场五折", "买一送一",
+]
+const PROMO_CELL_W: float = 1024.0
+const PROMO_CELL_H: float = 176.0
+const PROMO_GUTTER: float = 24.0
+const PROMO_ATLAS_W: float = 1024.0
+const PROMO_ATLAS_H: float = 6.0 * (176.0 + 24.0)
+# 对联（4 副，8 条横排）
+const COUPLET_PAIRS: Array = [
+	["生意兴隆通四海", "财源茂盛达三江"],
+	["和气生财长富贵", "顺意平安永吉祥"],
+	["货真价实招天下客", "诚信经营引四方财"],
+	["春风得意财源广", "和气致祥生意兴"],
+]
+const COUPLET_CELL_W: float = 144.0
+const COUPLET_CELL_H: float = 1024.0
+const COUPLET_GUTTER: float = 16.0
+const COUPLET_ATLAS_W: float = 8.0 * 144.0 + 7.0 * 16.0
+const COUPLET_ATLAS_H: float = 1024.0
 # 店铺主体（GLB 古镇房屋）中心到街心的距离。旧值 10.1 让房屋前脸落在 x≈7.3，
 # 与骑楼柱（6.9）之间只剩 0.4m，柜台/雨棚/招牌全部放不下。
 const SHOP_X_OFFSET: float = 11.4

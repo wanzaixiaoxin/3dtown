@@ -72,14 +72,34 @@ const C_POT: Color = Color(0.486, 0.290, 0.188, 1.0)
 const C_POT_DARK: Color = Color(0.361, 0.208, 0.133, 1.0)
 const C_INK: Color = Color(0.227, 0.227, 0.259, 1.0)
 const C_GREEN: Color = Color(0.333, 0.494, 0.275, 1.0)
+# 6 种招牌样式的底板色 / 边框色（与 tools/gen_sign_atlas.gd 的 STYLES 对应）
+const SIGN_BOARD_COLORS: Array[Color] = [
+	Color(0.118, 0.086, 0.063, 1.0),  # 黑底金字
+	Color(0.545, 0.106, 0.086, 1.0),  # 朱红
+	Color(0.741, 0.612, 0.435, 1.0),  # 原木
+	Color(0.106, 0.196, 0.357, 1.0),  # 靛蓝
+	Color(0.086, 0.235, 0.176, 1.0),  # 墨绿
+	Color(0.925, 0.906, 0.855, 1.0),  # 白底黑字
+]
+const SIGN_FRAME_COLORS: Array[Color] = [
+	Color(0.851, 0.643, 0.255, 1.0),
+	Color(0.902, 0.741, 0.345, 1.0),
+	Color(0.290, 0.196, 0.125, 1.0),
+	Color(0.863, 0.843, 0.780, 1.0),
+	Color(0.800, 0.647, 0.290, 1.0),
+	Color(0.180, 0.140, 0.110, 1.0),
+]
 
 const ATLAS_COLS: int = 2
 const ATLAS_ROWS: int = 4
 
 var _lantern_mat: StandardMaterial3D
 var _emit_mat: StandardMaterial3D
-var _sign_mats: Dictionary = {}
-var _flag_mats: Dictionary = {}
+var _sign_mats: Dictionary = {}      # 6 种招牌样式各一个材质
+var _flag_mats: Dictionary = {}      # 8 业态单字幌旗
+var _vsign_mat: StandardMaterial3D
+var _promo_mat: StandardMaterial3D
+var _couplet_mat: StandardMaterial3D
 var _real_shop_sites: Array[Dictionary] = []
 # 供 NPC 查询：每家店的柜台 / 店主位 / 顾客位
 var shops: Array[Dictionary] = []
@@ -106,12 +126,16 @@ func _build_shops() -> void:
 	var solid: Geo = Geo.new()
 	var gloss: Geo = Geo.new()
 	var glow: Geo = Geo.new()
-	# 招牌 / 幌旗按业态分桶：每种业态一张独立贴图、一个 surface
+	# 招牌按「样式 × 业态」分桶：6 种样式各一张贴图，每张贴图里 8 业态各占一行
 	var signs: Dictionary = {}
 	var flags: Dictionary = {}
+	for st in range(Config.SIGN_STYLE_COUNT):
+		signs[st] = Geo.new()
 	for t in range(Config.SHOP_TYPES.size()):
-		signs[t] = Geo.new()
 		flags[t] = Geo.new()
+	var vsigns: Geo = Geo.new()
+	var promos: Geo = Geo.new()
+	var couplets: Geo = Geo.new()
 
 	for side in [-1.0, 1.0]:
 		for i in range(SHOP_Z.size()):
@@ -153,30 +177,79 @@ func _build_shops() -> void:
 				AABB(Vector3(fx0, Config.GROUND_Y, fz0), Vector3(1.7, 2.2, 8.6)))
 
 			shops.append({
-				"side": side, "z": z, "type": type_index, "index": shops.size(),
+				# index 必须与 _build_shopfront 收到的 i 一致：招牌样式按它轮换，
+				# 外摆摊字号幌也按它算，两边不一致会出现「摊位幌子与店招不同款」。
+				"side": side, "z": z, "type": type_index, "index": i,
 				"front_x": float(side) * Config.SHOP_FRONT_X,
 				"counter_x": float(side) * Config.SHOP_COUNTER_X,
 				"keeper_x": float(side) * Config.SHOP_KEEPER_X,
 				"customer_x": float(side) * Config.SHOP_CUSTOMER_X,
 			})
 
-			_build_shopfront(solid, gloss, glow, signs, flags, side, z, accent, type_index, i)
+			_build_shopfront(solid, gloss, glow, signs, flags, vsigns, promos, couplets,
+				side, z, accent, type_index, i)
 
 	_build_stalls(solid, gloss, glow, signs)
 	_decor_geo = {"solid": solid, "gloss": gloss, "glow": glow}
 	_decor_signs = signs
 	_decor_flags = flags
+	_decor_vsigns = vsigns
+	_decor_promos = promos
+	_decor_couplets = couplets
 
 
 var _decor_geo: Dictionary = {}
 var _decor_signs: Dictionary = {}
 var _decor_flags: Dictionary = {}
+var _decor_vsigns: Geo
+var _decor_promos: Geo
+var _decor_couplets: Geo
+
+
+# 图集里第 idx 格的 UV 矩形（cols × rows 排布，格间留 gutter 防 mipmap 串色）
+func _cell_uv(idx: int, cols: int, cell_w: float, cell_h: float, gutter: float,
+		atlas_w: float, atlas_h: float) -> Rect2:
+	var c: int = idx % cols
+	var r: int = idx / cols
+	return Rect2(
+		float(c) * (cell_w + gutter) / atlas_w,
+		float(r) * (cell_h + gutter) / atlas_h,
+		cell_w / atlas_w,
+		cell_h / atlas_h)
+
+
+func _sign_uv(style: int, type_index: int) -> Rect2:
+	return _cell_uv(type_index, 1, Config.SIGN_CELL_W, Config.SIGN_CELL_H,
+		Config.SIGN_GUTTER, Config.SIGN_ATLAS_W, Config.SIGN_ATLAS_H)
+
+
+func _flag_uv(type_index: int) -> Rect2:
+	return _cell_uv(type_index, 4, Config.FLAG_CELL_W, Config.FLAG_CELL_H,
+		Config.FLAG_GUTTER, Config.FLAG_ATLAS_W, Config.FLAG_ATLAS_H)
+
+
+func _vsign_uv(type_index: int) -> Rect2:
+	return _cell_uv(type_index, 4, Config.VSIGN_CELL_W, Config.VSIGN_CELL_H,
+		Config.VSIGN_GUTTER, Config.VSIGN_ATLAS_W, Config.VSIGN_ATLAS_H)
+
+
+func _promo_uv(idx: int) -> Rect2:
+	return _cell_uv(idx, 1, Config.PROMO_CELL_W, Config.PROMO_CELL_H,
+		Config.PROMO_GUTTER, Config.PROMO_ATLAS_W, Config.PROMO_ATLAS_H)
+
+
+func _couplet_uv(idx: int) -> Rect2:
+	return _cell_uv(idx, 8, Config.COUPLET_CELL_W, Config.COUPLET_CELL_H,
+		Config.COUPLET_GUTTER, Config.COUPLET_ATLAS_W, Config.COUPLET_ATLAS_H)
 
 
 # 单家店的门头。全部用绝对坐标：side 决定朝街心方向（-side * x）。
 func _build_shopfront(solid: Geo, gloss: Geo, glow: Geo, signs: Dictionary, flags: Dictionary,
+		vsigns: Geo, promos: Geo, couplets: Geo,
 		side: float, z: float, accent: Color, type_index: int, index: int) -> void:
-	var sign: Geo = signs[type_index]
+	# 招牌样式按店序轮换：同一条街 6 种样式交替出现，不再千店一面
+	var sign_style: int = (index * 5 + int(side + 2.0)) % Config.SIGN_STYLE_COUNT
+	var sign: Geo = signs[sign_style]
 	var flag: Geo = flags[type_index]
 	var fx: float = side * Config.SHOP_FRONT_X
 	var cx: float = side * Config.SHOP_COUNTER_X
@@ -203,15 +276,46 @@ func _build_shopfront(solid: Geo, gloss: Geo, glow: Geo, signs: Dictionary, flag
 	# --- 招牌：木底板 + 金边 + 文字贴图（朝街心） ---
 	# 招牌挂在门楣下、雨棚之上：雨棚顶边最高 2.59，招牌底边 2.66，互不遮挡
 	var sy: float = 3.02
-	solid.color = C_WOOD_DARK
+	# 底板与边框颜色跟随招牌样式（黑底金字 / 朱红 / 原木 / 靛蓝 / 墨绿 / 白底黑字）
+	solid.color = SIGN_BOARD_COLORS[sign_style]
 	solid.box(Vector3(fx + toward * 0.12, sy, z), Vector3(0.10, 0.86, 3.00))
-	solid.color = C_GOLD
+	solid.color = SIGN_FRAME_COLORS[sign_style]
 	solid.box(Vector3(fx + toward * 0.16, sy + 0.43, z), Vector3(0.06, 0.05, 3.06))
 	solid.box(Vector3(fx + toward * 0.16, sy - 0.43, z), Vector3(0.06, 0.05, 3.06))
 	solid.box(Vector3(fx + toward * 0.16, sy, z - 1.50), Vector3(0.06, 0.90, 0.05))
 	solid.box(Vector3(fx + toward * 0.16, sy, z + 1.50), Vector3(0.06, 0.90, 0.05))
 	var sc: Vector3 = Vector3(fx + toward * 0.19, sy, z)
-	_sign_quad(sign, sc, Vector3(0.0, 0.0, side), 2.74, 0.66, type_index)
+	_sign_quad(sign, sc, Vector3(0.0, 0.0, side), 2.74, 0.66, _sign_uv(sign_style, type_index))
+
+	# --- 竖招牌：门柱外侧挑出的竖排店名牌（隔店出现，避免全是横匾） ---
+	if index % 2 == 0:
+		var vz: float = z + 3.9 * (1.0 if index % 4 == 0 else -1.0)
+		var vpos: Vector3 = Vector3(side * 7.72, 2.52, vz)
+		solid.color = C_WOOD_DARK
+		solid.rod(vpos + Vector3(0.0, 1.14, 0.0), Vector3(0.0, 0.0, 1.0), 0.026, 0.72, 6)
+		solid.box(vpos, Vector3(0.05, 2.10, 0.60))
+		_flag_quad(vsigns, vpos + Vector3(toward * 0.03, 0.0, 0.0),
+			Vector3(0.0, 0.0, side), 0.54, 2.02, _vsign_uv(type_index))
+
+	# --- 对联：门柱内侧的竖条红纸（每店一副，按店序轮换） ---
+	if index % 3 != 2:
+		var pair: int = index % Config.COUPLET_PAIRS.size()
+		for k in range(2):
+			var cz: float = z + (3.62 if k == 0 else -3.62)
+			var cpos: Vector3 = Vector3(fx + toward * 0.14, 1.72, cz)
+			solid.color = Color(0.741, 0.118, 0.098)
+			solid.box(cpos, Vector3(0.02, 1.90, 0.30))
+			_sign_quad(couplets, cpos + Vector3(toward * 0.015, 0.0, 0.0),
+				Vector3(0.0, 0.0, side), 0.27, 1.84, _couplet_uv(pair * 2 + k))
+
+	# --- 促销横幅：雨棚下的红底黄字条幅（接地气，隔店出现） ---
+	if index % 4 == 1:
+		var pidx: int = index % Config.PROMO_TEXTS.size()
+		var ppos: Vector3 = Vector3(side * 7.10, 1.86, z)
+		solid.color = Color(0.780, 0.110, 0.090)
+		solid.box(ppos, Vector3(0.02, 0.30, 2.40))
+		_sign_quad(promos, ppos + Vector3(toward * 0.015, 0.0, 0.0),
+			Vector3(0.0, 0.0, side), 2.30, 0.26, _promo_uv(pidx))
 
 	# --- 雨棚：业态色斜布 + 波浪垂边 + 挑杆 ---
 	var awn_c: Vector3 = Vector3(side * 7.86, 2.50, z)
@@ -261,7 +365,7 @@ func _build_shopfront(solid: Geo, gloss: Geo, glow: Geo, signs: Dictionary, flag
 	var fpos: Vector3 = Vector3(side * 7.75, 2.30, z + 4.35 * (1.0 if index % 2 == 0 else -1.0))
 	solid.color = C_WOOD_DARK
 	solid.rod(fpos + Vector3(0.0, 0.86, 0.0), Vector3(1.0, 0.0, 0.0), 0.028, 0.9, 6)
-	_flag_quad(flag, fpos, Vector3(1.0, 0.0, 0.0), 0.70, 1.50, type_index)
+	_flag_quad(flag, fpos, Vector3(1.0, 0.0, 0.0), 0.70, 1.50, _flag_uv(type_index))
 
 	# --- 门口杂物：按 index 轮换，避免 50 家店一模一样 ---
 	var style: int = index % 4
@@ -461,47 +565,65 @@ func _add_goods(solid: Geo, gloss: Geo, glow: Geo, type_index: int, base: Vector
 # ---------------------------------------------------------------------------
 # 招牌 / 幌旗贴图四边形（UV 指向图集对应格）
 # ---------------------------------------------------------------------------
-func _sign_quad(g: Geo, center: Vector3, u_dir: Vector3, width: float, height: float, _type_index: int) -> void:
-	# UV 恒为整张贴图：每种业态一张独立贴图，不做图集寻址
+func _sign_quad(g: Geo, center: Vector3, u_dir: Vector3, width: float, height: float,
+		uv_rect: Rect2 = Rect2(0.0, 0.0, 1.0, 1.0)) -> void:
+	# Godot 纹理 UV 原点在图像左上角、v 向下递增。quad 的 p0/p1 是底边，
+	# 底边必须取 v 的最大值，否则整张贴图上下颠倒（文字倒着）。
 	var hw: Vector3 = u_dir * (width * 0.5)
 	var up: Vector3 = Vector3(0.0, height * 0.5, 0.0)
 	var n: Vector3 = u_dir.cross(Vector3.UP).normalized()
+	var u0: float = uv_rect.position.x
+	var u1: float = uv_rect.position.x + uv_rect.size.x
+	var v_top: float = uv_rect.position.y
+	var v_bot: float = uv_rect.position.y + uv_rect.size.y
 	g.quad(center - hw - up, center + hw - up, center + hw + up, center - hw + up, n,
-		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0))
+		Vector2(u0, v_bot), Vector2(u1, v_bot), Vector2(u1, v_top), Vector2(u0, v_top))
 
 
-func _flag_quad(g: Geo, center: Vector3, u_dir: Vector3, width: float, height: float, _type_index: int) -> void:
+func _flag_quad(g: Geo, center: Vector3, u_dir: Vector3, width: float, height: float,
+		uv_rect: Rect2 = Rect2(0.0, 0.0, 1.0, 1.0)) -> void:
 	var hw: Vector3 = u_dir * (width * 0.5)
 	var up: Vector3 = Vector3(0.0, height * 0.5, 0.0)
 	var n: Vector3 = u_dir.cross(Vector3.UP).normalized()
-	# 双面：正反各一片，文字在两面都是正的
+	var u0: float = uv_rect.position.x
+	var u1: float = uv_rect.position.x + uv_rect.size.x
+	var v_top: float = uv_rect.position.y
+	var v_bot: float = uv_rect.position.y + uv_rect.size.y
+	# 双面：正反各一片，文字在两面都是正的（背面的 u 反向，v 不变）
 	g.quad(center - hw - up, center + hw - up, center + hw + up, center - hw + up, n,
-		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0))
+		Vector2(u0, v_bot), Vector2(u1, v_bot), Vector2(u1, v_top), Vector2(u0, v_top))
+	# 背面：观察者的屏幕右方是 -u_dir，所以 -hw 侧必须取 u1、+hw 侧取 u0，
+	# 否则背面的文字左右镜像（竖招牌/幌旗朝街心的那一面就是背面）。
 	var back: Vector3 = center - n * 0.02
-	g.quad(back + hw - up, back - hw - up, back - hw + up, back + hw + up, -n,
-		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0))
+	g.quad(back - hw - up, back + hw - up, back + hw + up, back - hw + up, -n,
+		Vector2(u1, v_bot), Vector2(u0, v_bot), Vector2(u0, v_top), Vector2(u1, v_top))
 
 
 # ---------------------------------------------------------------------------
 # 招牌 / 幌旗图集：SubViewport 渲染 8 个业态的店名与单字
 # ---------------------------------------------------------------------------
 func _build_sign_atlas() -> void:
-	# 每种业态一张独立贴图（tools/gen_sign_atlas.tscn 一次性渲染落盘）。
-	# 早期用 2 列 × 4 行图集，3D 材质里寻址会取到相邻业态那一行（招牌与业态对不上），
-	# 独立贴图 UV 恒为 (0,0)-(1,1)，不存在寻址误差。
+	# 招牌按样式分：6 张贴图，每张里 8 业态各占一行（行间留 gutter 防 mipmap 串色）。
+	# 早期用 2 列 × 4 行图集 + 单张贴图，寻址会取到相邻业态那一行；现在的排版每格
+	# 都是整行宽度，且 UV 由 _cell_uv 按格精确换算，不存在寻址误差。
 	_sign_mats = {}
 	_flag_mats = {}
-	for t in range(Config.SHOP_TYPES.size()):
+	for st in range(Config.SIGN_STYLE_COUNT):
 		var sm: StandardMaterial3D = _atlas_material()
-		var stex: Texture2D = _load_atlas("res://assets/textures/shop_sign_%d.png" % t)
+		var stex: Texture2D = _load_atlas("res://assets/textures/shop_sign_%d.png" % st)
 		if stex != null:
 			sm.albedo_texture = stex
-		_sign_mats[t] = sm
+		_sign_mats[st] = sm
+	for t in range(Config.SHOP_TYPES.size()):
 		var fm: StandardMaterial3D = _atlas_material()
-		var ftex: Texture2D = _load_atlas("res://assets/textures/shop_flag_%d.png" % t)
-		if ftex != null:
-			fm.albedo_texture = ftex
+		fm.albedo_texture = _load_atlas("res://assets/textures/shop_flag.png")
 		_flag_mats[t] = fm
+	_vsign_mat = _atlas_material()
+	_vsign_mat.albedo_texture = _load_atlas("res://assets/textures/shop_vsign.png")
+	_promo_mat = _atlas_material()
+	_promo_mat.albedo_texture = _load_atlas("res://assets/textures/shop_promo.png")
+	_couplet_mat = _atlas_material()
+	_couplet_mat.albedo_texture = _load_atlas("res://assets/textures/shop_couplet.png")
 	_pending_sign = false
 
 
@@ -549,15 +671,27 @@ func _build_decor() -> void:
 			"glow":
 				_emit_mat = _emit_material()
 				mesh.surface_set_material(idx, _emit_mat)
-	for t in range(Config.SHOP_TYPES.size()):
-		var sg: Geo = _decor_signs.get(t) as Geo
+	for st in range(Config.SIGN_STYLE_COUNT):
+		var sg: Geo = _decor_signs.get(st) as Geo
 		if sg != null and not sg.is_empty():
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sg.arrays())
-			mesh.surface_set_material(mesh.get_surface_count() - 1, _sign_mats[t] as Material)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, _sign_mats[st] as Material)
+	for t in range(Config.SHOP_TYPES.size()):
 		var fg: Geo = _decor_flags.get(t) as Geo
 		if fg != null and not fg.is_empty():
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, fg.arrays())
 			mesh.surface_set_material(mesh.get_surface_count() - 1, _flag_mats[t] as Material)
+	# 竖招牌 / 促销横幅 / 对联各自一张贴图：每个业态一个 surface 以便独立取材质，
+	# 但几何是同一批（按业态分桶只为对齐 _flag_mats 的索引）。
+	if _decor_vsigns != null and not _decor_vsigns.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _decor_vsigns.arrays())
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _vsign_mat)
+	if _decor_promos != null and not _decor_promos.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _decor_promos.arrays())
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _promo_mat)
+	if _decor_couplets != null and not _decor_couplets.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _decor_couplets.arrays())
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _couplet_mat)
 	decor.mesh = mesh
 	print("PEDESTRIAN decor surfaces=", mesh.get_surface_count(),
 		" shops=", shops.size(), " verts=", _decor_geo["solid"].vertex_count())
@@ -768,9 +902,10 @@ func _build_stalls(solid: Geo, gloss: Geo, glow: Geo, signs: Dictionary) -> void
 		solid.box(Vector3(sx + toward * 0.46, 0.51, sz), Vector3(0.05, 0.42, 2.0))
 		_add_goods(solid, gloss, glow, int(shop["type"]), Vector3(sx, 0.83, sz), side)
 		# 店名字号幌（与店铺招牌同款同色）
-		_sign_quad(signs[int(shop["type"])] as Geo,
+		var st_idx: int = (int(shop["index"]) * 5 + int(side + 2.0)) % Config.SIGN_STYLE_COUNT
+		_sign_quad(signs[st_idx] as Geo,
 			Vector3(sx + toward * 0.95, 1.72, sz), Vector3(0.0, 0.0, side), 1.50, 0.47,
-			int(shop["type"]))
+			_sign_uv(st_idx, int(shop["type"])))
 		# 小秤 + 灯笼
 		solid.color = C_WOOD_DARK
 		solid.box(Vector3(sx - toward * 0.30, 0.86, sz + 0.78), Vector3(0.08, 0.05, 0.32))
