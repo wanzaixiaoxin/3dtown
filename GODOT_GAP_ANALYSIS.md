@@ -615,4 +615,36 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 雾密度要随时辰变化：正午能见度最高、雾最淡；固定雾密度 + 亮灰雾色会把正午街景整体洗白。
 - 环境光色不要用固定冷灰 lerp：会把所有时辰的材质本色（暖米墙、石板）统一染灰。
 
+## 第 19 章：白模民居顶点色分区——从「灰褐纸盒」到「粉墙黛瓦」
+
+### 用户反馈
+用户贴截图指出步行街外侧大量民居仍是「灰褐墙 + 白色窗框线框 + 米黄屋顶」的白模盒子，没有真实古镇建筑感。
+
+### 根因（探针实测）
+- qhouse1-5/shop 是**单 surface 灰白模**（albedo 0.9063、无顶点色、有 UV、屋顶顶点约 20%），墙/顶/窗框几何拱在一个 mesh 里。
+- 旧实现给白模叠三平面 plaster albedo 贴图：在窗框/墙脚等几何凸面上采样错乱 → 发白成「线框」；屋顶跟着刷成墙色（米黄），墙被 tint 成灰褐。
+- web 版 `paintUntexturedBuildings` 权威口径：白模整体明快墙色 + 屋顶按法线刷黛瓦，不叠 albedo 贴图。
+
+### 修复（assets.gd）
+- 新增 `_is_white_shell()`：单 surface、无顶点色、albedo≈0.9063 才判为白模，绝不误伤多 surface 建筑/人物/带贴图建筑。
+- 新增 `_bake_house_mesh()`：按法线+局部高度烘焙顶点色分区——屋顶(ny>0.62)→黛瓦深灰、墙脚(底部14%)→石基、其余→暖米粉墙。
+- 白模材质 `vertex_color_use_as_albedo=true`、不挂 albedo 贴图，仅保留法线+粗糙度三平面做微观质感。
+- 关键坑：`vertex_color_is_srgb=false` 时顶点色是线性值，HDR tonemap 会提亮；0.20 线性呈浅灰白，黛瓦需压到 0.045 才呈深灰（纯红 1,0,0 探针验证渲染管线正常）。
+- 性能：`_bake_house_mesh` 按 mesh id 缓存 + 材质全局单例复用，41 栋白模可合批，避免每栋一份 mesh/材质撑爆 draw call。
+- 顺序修正：`instance_model` 先 `sanitize_materials` 再 `enhance_model`，否则 sanitize 的 fix_ 材质会覆盖顶点色 override。
+
+### 验收
+- 顶点色实测：屋顶 1460 顶点(黛瓦)、石基 1045、粉墙 5189，材质 vcol=true/tex=false。
+- 截图 `hs_east/hs_row/hs_west/hs_overview`：屋顶深灰黛瓦、墙暖米白、墙脚深灰石基，纸盒感消失；街景 `sg_street` 商铺未受影响。
+- 冻结 42/42、自检 0 错误、基准 65fps/DC277（pixel_scale 0.7）、导出 388MB 180 帧零错误。
+- 新增探针 probe_house_detail.gd / probe_baked.gd / probe_scene_houses_node.gd / probe_window_verts.gd 与验收脚本 capture_houses.gd/.tscn。
+
+### 遗留
+- qhouse 窗框是模型几何凸条，和墙共用顶点色，仍是白色线框；模型无独立窗 mesh，无法简单分区。若要深木窗框需改造模型几何或叠窗洞贴片，本轮未做。
+
+### 经验教训
+- 单 surface 白模要分区上色，顶点色按法线+高度烘焙是最稳路径，不要靠三平面 albedo（凸面采样必错乱）。
+- 线性顶点色经 HDR tonemap 会显著提亮，深色必须取很低的线性值，不能照搬 sRGB 直觉。
+- 批量实例化的材质/网格必须缓存复用，否则 draw call 随实例数线性膨胀。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

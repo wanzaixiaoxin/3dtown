@@ -248,11 +248,12 @@ func instance_model(file: String, parent: Node, pos: Vector3, yaw: float = 0.0,
 	var min_y: float = native_min_y(file)
 	node.transform = Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s)),
 		pos - Vector3(0.0, min_y * s, 0.0))
+	# FBX→GLB 转换后人物/动物材质的 transparency=ALPHA_SCISSOR 且 albedo alpha=0，
+	# 整张网格被 alpha 裁掉 → 角色完全不可见。必须先修透明，再做材质增强，
+	# 否则 sanitize 会用 fix_ 材质覆盖掉 enhance 设的 surface_override（白模顶点色丢失）。
+	sanitize_materials(node)
 	if pbr_set != "":
 		enhance_model(node, pbr_set)
-	# FBX→GLB 转换后人物/动物材质的 transparency=ALPHA_SCISSOR 且 albedo alpha=0，
-	# 整张网格被 alpha 裁掉 → 角色完全不可见。统一修正为不透明。
-	sanitize_materials(node)
 	parent.add_child(node)
 	_instance_count += 1
 	return node
@@ -294,6 +295,16 @@ const ENHANCE_SETS: Dictionary = {
 	"stone": "granite_tile",
 }
 
+# 白模民居分区色（web 版 paintUntexturedBuildings「粉墙黛瓦」口径）。
+# 单 surface 白模（qhouse/shop）无法按 surface 分材质，按法线+局部高度烘焙顶点色：
+# 朝上的屋顶面刷黛瓦深灰、底部墙脚刷石基、其余粉墙暖白。
+# 不再给白模叠三平面 albedo：贴图在窗框/墙脚凸面采样错乱会成「白线框」。
+# 注意：vertex_color_is_srgb=false 时顶点色是线性值，HDR tonemap 会提亮；
+# 0.20 线性在屏幕上呈浅灰白，黛瓦需压到 0.045 才呈深灰。
+const HOUSE_ROOF_COLOR: Color = Color(0.045, 0.052, 0.065, 1.0)
+const HOUSE_WALL_COLOR: Color = Color(0.78, 0.75, 0.68, 1.0)
+const HOUSE_BASE_COLOR: Color = Color(0.20, 0.19, 0.17, 1.0)
+
 # web 版同款 8 色板（明快墙色），按模型名哈希取色，避免整街同色。
 # 古镇偏暖：以米黄/沙棕/暖灰为主，压掉蓝灰/青绿的冷感。
 const WHITE_MODEL_WALL_COLORS: Array[Color] = [
@@ -321,12 +332,97 @@ func enhance_model(node: Node, set_name: String) -> void:
 	var wall_col: Color = _hash_color(node.name)
 	_enhance_walk(node, normal_tex, rough_tex, set_name, tex_set, wall_col)
 
+# 单 surface 灰白模判定：整模型只有一个 surface、无顶点色、材质近灰白(≈0.9063)。
+# 这类模型（qhouse1-5/shop）墙/顶/窗框几何拱在一个 mesh 里，只能靠顶点色分区上色。
+func _is_white_shell(mi: MeshInstance3D) -> bool:
+	var mesh: Mesh = mi.mesh
+	if mesh == null or mesh.get_surface_count() != 1:
+		return false
+	var arr: Array = mesh.surface_get_arrays(0)
+	if arr.size() > Mesh.ARRAY_COLOR and arr[Mesh.ARRAY_COLOR] != null:
+		return false  # 已有顶点色：按原样保留
+	var m: Material = mesh.surface_get_material(0)
+	if not (m is StandardMaterial3D):
+		return false
+	var sm: StandardMaterial3D = m as StandardMaterial3D
+	if sm.albedo_texture != null:
+		return false
+	var c: Color = sm.albedo_color
+	return absf(c.r - 0.9063) < 0.02 and absf(c.g - 0.9063) < 0.02 and absf(c.b - 0.9063) < 0.02
+
+# 给白模烘焙顶点色：法线朝上→黛瓦；局部最低 14%→石基；其余→粉墙。
+# 按源 mesh id 缓存（同模型复用），墙色统一——避免每栋一个 mesh 破坏合批。
+func _bake_house_mesh(src: Mesh) -> Mesh:
+	var key: String = "house_%d" % src.get_instance_id()
+	if _enhanced_cache.has(key):
+		return _enhanced_cache[key] as Mesh
+	var arr: Array = src.surface_get_arrays(0).duplicate(true)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	if vs == null or ns == null:
+		return src
+	var min_y: float = 1e9
+	var max_y: float = -1e9
+	for v in vs:
+		min_y = minf(min_y, v.y)
+		max_y = maxf(max_y, v.y)
+	var span: float = maxf(max_y - min_y, 0.001)
+	var base_h: float = min_y + span * 0.14
+	var cols: PackedColorArray = PackedColorArray()
+	cols.resize(vs.size())
+	for k in range(vs.size()):
+		var ny: float = ns[k].y
+		var c: Color = HOUSE_WALL_COLOR
+		if ny > 0.62:
+			c = HOUSE_ROOF_COLOR
+		elif vs[k].y < base_h:
+			c = HOUSE_BASE_COLOR
+		cols[k] = c
+	arr[Mesh.ARRAY_COLOR] = cols
+	var out: ArrayMesh = ArrayMesh.new()
+	out.add_surface_from_arrays(src.surface_get_primitive_type(0), arr)
+	var m: Material = src.surface_get_material(0)
+	if m != null:
+		out.surface_set_material(0, m)
+	_enhanced_cache[key] = out
+	return out
+
 func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
 		set_name: String, tex_set: String, wall_col: Color) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
 		var mesh: Mesh = mi.mesh
 		if mesh != null:
+			# 单 surface 灰白模（qhouse/shop）：顶点色分区粉墙黛瓦，不叠 albedo 贴图。
+			if tex_set == "plaster" and _is_white_shell(mi):
+				var baked: Mesh = _bake_house_mesh(mesh)
+				if baked != mesh:
+					mi.mesh = baked
+					# 材质只建一次并全局复用，保证 41 栋白模可合批（DC 不膨胀）。
+					var wm_key: String = "house_mat_plaster"
+					var wm: StandardMaterial3D = _enhanced_cache.get(wm_key) as StandardMaterial3D
+					if wm == null:
+						wm = StandardMaterial3D.new()
+						wm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+						wm.albedo_color = Color.WHITE
+						wm.vertex_color_use_as_albedo = true
+						wm.vertex_color_is_srgb = false  # 顶点色为线性 albedo，避免 sRGB 二次解码发灰
+						wm.roughness = 0.90
+						wm.metallic = 0.0
+						if normal_tex != null:
+							wm.normal_enabled = true
+							wm.normal_texture = normal_tex
+							wm.normal_scale = 0.25
+							wm.uv1_triplanar = true
+							wm.uv1_world_triplanar = true
+							wm.uv1_scale = Vector3(1.8, 1.8, 1.8)
+						if rough_tex != null:
+							wm.roughness_texture = rough_tex
+						_enhanced_cache[wm_key] = wm
+					mi.set_surface_override_material(0, wm)
+				for child in node.get_children():
+					_enhance_walk(child, normal_tex, rough_tex, set_name, tex_set, wall_col)
+				return
 			for i in range(mesh.get_surface_count()):
 				var src: Material = mesh.surface_get_material(i)
 				if not (src is StandardMaterial3D):
