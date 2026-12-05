@@ -87,7 +87,11 @@ func _build_real_ancient_houses() -> void:
 				# 按模型实测包围盒推算占地：旧实现用随机 7~10m 的方框，
 				# 框比模型实际占地小、又随机斜放，导致相邻老宅互相穿插。
 				var mb: AABB = Assets.measure(file)
-				var s: float = h / maxf(mb.size.y, 0.001)
+				# 限制面宽 ≤12m / 进深 ≤9m：只按高度缩放时 shop.glb（2.48×1.39）
+				# 会被拉到 21m 宽，从 x=22 一直伸到 x=11，把步行街西侧店铺位全占掉。
+				var s: float = minf(h / maxf(mb.size.y, 0.001),
+					minf(12.0 / maxf(maxf(mb.size.x, mb.size.z), 0.001),
+						9.0 / maxf(minf(mb.size.x, mb.size.z), 0.001)))
 				var fw: float = maxf(mb.size.x, mb.size.z) * s
 				var fd: float = minf(mb.size.x, mb.size.z) * s
 				var quarter: int = rng.randi_range(0, 3)

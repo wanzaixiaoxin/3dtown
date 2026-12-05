@@ -43,13 +43,13 @@ func _ready() -> void:
 	plaza.mesh = _disc_world(Config.PLAZA_RADIUS, PLAZA_TILE, 48)
 	plaza.material_override = _mat(Color(0.95, 0.92, 0.88, 1.0), 0.98, "stone")
 	(plaza.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
-	plaza.position.y = Config.ROAD_SURFACE_Y + 0.01
+	plaza.position.y = Config.PAVING_SURFACE_Y - 0.002
 
 	wall.mesh = _merge_boxes(_wall_boxes(half), WALL_TILE)
 	wall.material_override = _mat(Color(0.92, 0.93, 0.94, 1.0), 1.0, "brick")
 
 	# 步行街廊道 x≈0：只保留铺装，不放任何路障；城门缺口也对齐这条廊道
-	street_paving.mesh = _quad_world(Config.STREET_HALF_WIDTH * 2.0, Config.STREET_LENGTH, PAVING_TILE)
+	street_paving.mesh = _quad_world(Config.STREET_PAVING_HALF * 2.0, Config.STREET_LENGTH, PAVING_TILE)
 	street_paving.material_override = _mat(Color(0.93, 0.90, 0.86, 1.0), 0.98, "stone")
 	street_paving.position.y = Config.PAVING_SURFACE_Y
 

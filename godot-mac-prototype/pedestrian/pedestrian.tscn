@@ -13,4 +13,6 @@ script = ExtResource("1_ped")
 
 [node name="Lanterns" type="MultiMeshInstance3D" parent="."]
 
+[node name="Decor" type="MeshInstance3D" parent="."]
+
 [node name="RealShops" type="Node3D" parent="."]

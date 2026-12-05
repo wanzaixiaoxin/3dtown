@@ -28,7 +28,9 @@ func pixel_scale_steps() -> Array[float]:
 # 统一地面基准：所有立体物底面对齐 GROUND_Y，薄层只做视觉铺装不参与占位
 const GROUND_Y: float = 0.0
 const ROAD_SURFACE_Y: float = 0.02
-const PAVING_SURFACE_Y: float = 0.03
+# 步行街铺装必须高于柏油路面（路面盒顶面 = ROAD_SURFACE_Y + 0.02 = 0.04），
+# 否则 x=0 那条 14m 宽的柏油会把石板整片盖住。
+const PAVING_SURFACE_Y: float = 0.048
 const WATER_SURFACE_Y: float = 0.035
 
 const CITY_SEED: int = 20261129
@@ -145,8 +147,23 @@ const COL_GREEN: Color = Color(0.180, 0.320, 0.200, 1.0)
 
 # 店铺 8 业态
 const SHOP_TYPES: Array = ["酒", "茶", "布", "药", "客栈", "米", "瓷", "书"]
+const SHOP_NAMES: Array = [
+	"醉仙酒馆", "清风茶肆", "锦绣布庄", "回春药铺",
+	"悦来客栈", "丰年米行", "青瓷雅集", "文渊书肆",
+]
 const SHOP_Z_POSITIONS: int = 26
-const SHOP_X_OFFSET: float = 10.1
+# 店铺主体（GLB 古镇房屋）中心到街心的距离。旧值 10.1 让房屋前脸落在 x≈7.3，
+# 与骑楼柱（6.9）之间只剩 0.4m，柜台/雨棚/招牌全部放不下。
+const SHOP_X_OFFSET: float = 11.4
+# 门头立柱线：门柱、门楣、招牌、雨棚都挂在这条线上，店铺前脸必须让到它后面
+const SHOP_FRONT_X: float = 8.7
+# 柜台中心线（门头与街面之间）
+const SHOP_COUNTER_X: float = 7.72
+# 店主站位（柜台后、门头内）与顾客站位（柜台前、骑楼柱外）
+const SHOP_KEEPER_X: float = 8.36
+const SHOP_CUSTOMER_X: float = 6.15
+# 步行街铺装半宽：必须盖到店铺后墙，否则店铺坐在草地上
+const STREET_PAVING_HALF: float = 14.4
 
 # ---------- 时辰 ----------
 # night_amount 0=白天 1=深夜；ambient/sun 为能量系数

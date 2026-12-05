@@ -5,18 +5,6 @@
 [node name="NPCs" type="Node3D"]
 script = ExtResource("1_npc")
 
-[node name="BodyWarm" type="MultiMeshInstance3D" parent="."]
-
-[node name="BodyCool" type="MultiMeshInstance3D" parent="."]
-
-[node name="Heads" type="MultiMeshInstance3D" parent="."]
-
-[node name="Limbs" type="MultiMeshInstance3D" parent="."]
-
-[node name="Animals" type="MultiMeshInstance3D" parent="."]
-
-[node name="Smalls" type="MultiMeshInstance3D" parent="."]
-
 [node name="RealHumans" type="Node3D" parent="."]
 
 [node name="RealAnimals" type="Node3D" parent="."]

@@ -1,33 +1,46 @@
-# ref: GF6 | 程序化 NPC：店主/访客/行旅 + 流动池 + 动物/小型兽，waypoint 线性移动
-# 引擎: Godot 4.7.2-stable | 按 GDD 13.2 裁剪：不用 FBX/骨骼，全部程序化低模
-# 6 组 MultiMesh（身体暖/冷、头、四肢、动物、小型兽），每帧只更新 instance transform
+# ref: GF6 | NPC：全部真实 GLB 人物（骨骼动画）+ 行为状态机 + 动物
+# 引擎: Godot 4.7.2-stable
+# 行为：店主（站柜 / 吆喝 / 整理货物 / 迎客）、访客（漫步 / 逛店 / 交谈 / 歇脚）、
+#       行旅与流动池（城门 → 沿路肩 → 步行街 → 逛店 → 另一城门）。
+# 防穿模：NPC-NPC 分离力 + Placement.is_free_actor 避让 occupied + yaw 平滑转向 + 沿路网行走。
+# 旧实现的问题：20 人以外是盒子拼的人；行为只有 waypoint 直线往返；traveler/flow 走直线穿楼；
+# 没有 NPC 之间的避让（互相穿模）；动画只有 Idle/Walk 两态。
 extends Node3D
 
-@onready var _node_body_warm: MultiMeshInstance3D = $BodyWarm
-@onready var _node_body_cool: MultiMeshInstance3D = $BodyCool
-@onready var _node_heads: MultiMeshInstance3D = $Heads
-@onready var _node_limbs: MultiMeshInstance3D = $Limbs
-@onready var _node_animals: MultiMeshInstance3D = $Animals
-@onready var _node_smalls: MultiMeshInstance3D = $Smalls
 @onready var _real_humans: Node3D = $RealHumans
 @onready var _real_animals: Node3D = $RealAnimals
 
-# 近景真实模型上限：每个 GLB 多 surface，20 人 ≈ 120 DC；其余仍走 MultiMesh
-const REAL_HUMAN_LIMIT: int = 20
 const ANIMAL_MODEL_POOL: Array[String] = [
 	"Cow.glb", "Sheep.glb", "Pig.glb", "Horse.glb", "Pug.glb",
 	"animal_fox.glb", "animal_bird.glb",
 ]
 const ANIMAL_TARGET_H: Array[float] = [1.50, 1.10, 1.00, 1.80, 0.45, 0.60, 0.35]
 
-const HIDDEN: float = 0.0001
 const MAX_DELTA: float = 0.05
 const PARTS_PER_CRITTER: int = 6
-# 店门口站位：必须在店铺占位框（x 7.1~12.9）之外的街面上，
-# 旧值 SHOP_X_OFFSET=10.1 落在店铺体内，店主一出生就被占位判定卡死。
-const DOOR_X: float = 5.6
+# NPC 之间的最小间距：小于它就互相推开（防止两个人叠在一起）
+const SEP_RADIUS: float = 0.64
+const BODY_SIZE: Vector3 = Vector3(0.6, 1.8, 0.6)
+# Man_Walk 片段 1.08s 一个步态周期，对应自然步速约 1.35 m/s；按实际速度缩放播放速率
+const WALK_REF_SPEED: float = 1.35
+# 超过这个距离直接不渲染（48 个 6-surface 骨骼角色，全量绘制不划算）
+const VISIBLE_RANGE: float = 150.0
+# 街心安全行走带：|x| <= 4.2 内没有骑楼柱（6.9）、花箱/长椅（5.45）、外摆摊（5.65）
+const LANE_HALF: float = 4.2
+const STREET_Z_MIN: float = -170.0
+const STREET_Z_MAX: float = 170.0
+# 骑楼样板段是相机主要看的区域：行人优先聚在这里，否则 48 人散在 340m 长的街上，
+# 镜头里永远只有两三个人。
+const HOT_Z_MIN: float = -106.0
+const HOT_Z_MAX: float = -2.0
+# 主干道（半宽 7m）外侧路肩：外侧车道占 4.3~6.2m，路肩 6.3~6.9m 正好走人
+const ROAD_EDGE: float = 6.6
+# 坐姿实测（tools 探针）：髋关节 y=0.461、膝 y=0.475、脚 y=0.019，
+# 小腿在节点原点后方 0.014m。所以椅面顶高 0.365（大腿底面约 0.37）、节点放在椅心前 0.30m。
+const SIT_LIFT: float = 0.0
+const SIT_FORWARD: float = 0.30
 
-# 四城门（与网页版 town.config.json 一致）
+# 四城门（与网页版 town.config.json 一致）：北 / 南 / 东 / 西
 const GATES = [
 	Vector2(0.0, 258.5), Vector2(0.0, -258.5),
 	Vector2(258.5, 0.0), Vector2(-258.5, 0.0),
@@ -47,22 +60,21 @@ const SMALL_HOMES = [
 
 var _humans: Array[Dictionary] = []
 var _critters: Array[Dictionary] = []
-var _mm_body_warm: MultiMesh = null
-var _mm_body_cool: MultiMesh = null
-var _mm_heads: MultiMesh = null
-var _mm_limbs: MultiMesh = null
-var _mm_animals: MultiMesh = null
-var _mm_smalls: MultiMesh = null
 var _time: float = 0.0
 var _night_target: float = 0.0
 var _night_amount: float = 0.0
 var _speed_scale: float = 1.0
 var _spawn_timer: float = 0.0
-# 索引 -> {node, file, offset, scale}；offset 为 GLB 底部对齐补偿
+# 索引 -> {node, file, offset, anim, scale, gender}
 var _human_nodes: Dictionary = {}
 var _critter_nodes: Dictionary = {}
-# AnimationPlayer 实例 id -> {idle, walk}，避免每帧遍历 44 个片段
+# AnimationPlayer 实例 id -> {idle, walk}（动物用）
 var _anim_cache: Dictionary = {}
+# AnimationPlayer 实例 id -> {idle, walk, run, standing, clapping, sitting}（人物用）
+var _anim_maps: Dictionary = {}
+# PedestrianStreet 提供的店铺位 / 长椅
+var _shops: Array[Dictionary] = []
+var _benches: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -70,40 +82,55 @@ func _ready() -> void:
 	_night_target = 1.0 if GameState.current_time == "night" else 0.0
 	_night_amount = _night_target
 	_speed_scale = 1.0 - _night_amount * (1.0 - Config.NPC_NIGHT_SPEED_SCALE)
-
-	_build_multimeshes()
+	_read_street()
 	_build_humans()
 	_build_critters()
 	_build_real_npcs()
-	_render_humans()
-	_render_critters()
+	_sync_all()
+
+
+func _read_street() -> void:
+	var parent: Node = get_parent()
+	if parent == null:
+		return
+	var street: Node = parent.get_node_or_null("PedestrianStreet")
+	if street == null:
+		return
+	var s: Variant = street.get("shops")
+	if s is Array:
+		_shops = s
+	var b: Variant = street.get("benches")
+	if b is Array:
+		_benches = b
+	print("NPC street shops=", _shops.size(), " benches=", _benches.size())
+
 
 # ---------------------------------------------------------------------------
-# 真实 GLB NPC：近景人物轮换 3 套角色模型，动物轮换 7 种，PBR 保留原配色
+# 真实 GLB：48 个人全部用 char_*.glb（6 surface + 骨骼动画），动物轮换 7 种
 # ---------------------------------------------------------------------------
 func _build_real_npcs() -> void:
 	if _real_humans == null or _real_animals == null:
 		return
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = Config.CITY_SEED + 909
-	var n: int = mini(REAL_HUMAN_LIMIT, _humans.size())
-	for i in range(n):
+	for i in range(_humans.size()):
 		var h: Dictionary = _humans[i]
 		var file: String = Assets.HUMAN_MODELS[rng.randi_range(0, Assets.HUMAN_MODELS.size() - 1)]
 		var target_h: float = 1.72 * float(h["scale"])
 		# pbr_set 传空：人物必须保留 GLB 自带贴图与配色，
-		# 旧实现传 "plaster" 会把角色 albedo 覆盖成米色墙面、normal 换成墙面法线。
+		# 传 "plaster" 会把角色 albedo 覆盖成米色墙面、normal 换成墙面法线。
 		var node: Node3D = Assets.instance_model(file, _real_humans,
 			Vector3(float(h["pos"].x), Config.GROUND_Y, float(h["pos"].y)),
 			float(h["yaw"]), target_h, "")
 		if node == null:
+			print("NPC missing model ", file)
 			continue
 		node.name = "RealHuman_%d" % i
 		var s: float = target_h / maxf(Assets.native_height(file), 0.001)
 		var off: float = Assets.native_min_y(file) * s
 		var ap: AnimationPlayer = node.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_set_visible_range(node, VISIBLE_RANGE)
 		_human_nodes[i] = {"node": node, "file": file, "offset": off, "anim": ap, "scale": s}
-		_play_cached_anim(ap, false)
 
 	for idx in range(_critters.size()):
 		var c: Dictionary = _critters[idx]
@@ -123,18 +150,105 @@ func _build_real_npcs() -> void:
 		var ascale: float = ah / maxf(Assets.native_height(afile), 0.001)
 		var aoff: float = Assets.native_min_y(afile) * ascale
 		var aap: AnimationPlayer = anode.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_set_visible_range(anode, VISIBLE_RANGE)
 		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap, "scale": ascale}
 		_play_cached_anim(aap, false)
-	print("NPC real_humans=", _human_nodes.size(), " real_animals=", _critter_nodes.size())
+	print("NPC real_humans=", _human_nodes.size(), "/", _humans.size(),
+		" real_animals=", _critter_nodes.size(), "/", _critters.size())
 
 
-# GLB 自带 Idle/Walk/Run 动画（FBX 转换保留）；按移动状态切换，避免 T-pose 僵尸感
-# 关键：GLB 内有两套动画，Armature|* 那套手臂旋转轨道只有 1 个关键帧且等于绑定姿势，
-# 播了也还是 T-pose；只有 HumanArmature|Man_*/Female_* 才有真实关键帧。必须筛选。
+func _set_visible_range(node: Node, range_m: float) -> void:
+	if node is GeometryInstance3D:
+		var gi: GeometryInstance3D = node as GeometryInstance3D
+		gi.visibility_range_end = range_m
+		gi.visibility_range_end_margin = 12.0
+		gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	for child in node.get_children():
+		_set_visible_range(child, range_m)
+
+
+# ---------------------------------------------------------------------------
+# 人物动画：只用 HumanArmature|* 这套真动画。
+# Armature|* 那套手臂旋转轨道只有 1 个关键帧且等于绑定姿势，播了也还是 T-pose。
+# ---------------------------------------------------------------------------
+func _anim_map(ap: AnimationPlayer, file: String) -> Dictionary:
+	var key: int = ap.get_instance_id()
+	if _anim_maps.has(key):
+		return _anim_maps[key]
+	var female: bool = file.to_lower().contains("female")
+	var prefix: String = "HumanArmature|HumanArmature|" + ("Female_" if female else "Man_")
+	var m: Dictionary = {}
+	for a in ap.get_animation_list():
+		if not a.begins_with(prefix):
+			continue
+		var low: String = a.to_lower()
+		if low.ends_with("idle"):
+			m["idle"] = a
+		elif low.ends_with("walk"):
+			m["walk"] = a
+		elif low.ends_with("run"):
+			m["run"] = a
+		elif low.ends_with("standing"):
+			m["standing"] = a
+		elif low.ends_with("clapping"):
+			m["clapping"] = a
+		elif low.ends_with("sitting"):
+			m["sitting"] = a
+	if not m.has("walk") and m.has("run"):
+		m["walk"] = m["run"]
+	_anim_maps[key] = m
+	return m
+
+
+func _play_human_anim(h: Dictionary, info: Dictionary) -> void:
+	var ap: AnimationPlayer = info.get("anim") as AnimationPlayer
+	if ap == null:
+		return
+	var m: Dictionary = _anim_map(ap, str(info["file"]))
+	var clip_key: String = "idle"
+	var speed: float = 1.0
+	var st: String = str(h["state"])
+	if st == "sit":
+		clip_key = "sitting"
+	elif st == "hail":
+		clip_key = "clapping"
+	elif bool(h["moving"]):
+		clip_key = "walk"
+		speed = clampf(float(h["speed"]) * float(h["speed_mul"]) * _speed_scale / WALK_REF_SPEED, 0.55, 1.6)
+	elif st == "chat":
+		# 交谈：大部分时间站着，偶尔拍手比划
+		clip_key = "clapping" if fmod(_time * 0.22 + float(h["phase"]), 1.0) < 0.3 else "idle"
+	elif st == "browse" or st == "greet":
+		clip_key = "standing" if fmod(_time * 0.27 + float(h["phase"]), 1.0) < 0.45 else "idle"
+	if not m.has(clip_key):
+		clip_key = "idle"
+	if not m.has(clip_key):
+		return
+	var clip: String = str(m[clip_key])
+	var an: Animation = ap.get_animation(clip)
+	if an != null and an.loop_mode == Animation.LOOP_NONE:
+		an.loop_mode = Animation.LOOP_LINEAR
+	if clip_key == "sitting":
+		# Man_Sitting 是「坐下 → 保持坐姿 8s」，循环播放会每隔 8s 站起来一次。
+		# 正常播放到坐稳（0.6s）就暂停，人就稳稳坐在长椅上。
+		if ap.current_animation != clip:
+			ap.play(clip, 0.25)
+		elif ap.is_playing() and ap.current_animation_position >= 0.6:
+			ap.pause()
+		ap.speed_scale = 1.0
+		return
+	if ap.current_animation != clip:
+		ap.play(clip, 0.3)
+	ap.speed_scale = speed
+
+
+# ---------------------------------------------------------------------------
+# 动物动画：bird / fox 的片段只有 1~2 条骨骼轨道有多关键帧，过不了「真动画」判定，
+# 退而求其次用任意可用片段。
+# ---------------------------------------------------------------------------
 func _clip_is_real(an: Animation) -> bool:
 	if an == null:
 		return false
-	# 退化片段只有 1~2 条骨骼轨道有多个关键帧；真动画至少 3 条
 	var moving: int = 0
 	for t in range(an.get_track_count()):
 		if an.track_get_type(t) == Animation.TYPE_ROTATION_3D and an.track_get_key_count(t) >= 2:
@@ -143,8 +257,7 @@ func _clip_is_real(an: Animation) -> bool:
 				return true
 	return false
 
-# 骨架所属节点名（HumanArmature）。GLB 里真动画的片段名以它为前缀，
-# 退化的 Armature|* 片段不是，必须优先按前缀选。
+
 func _armature_name(ap: AnimationPlayer) -> String:
 	var root: Node = ap.get_node_or_null(ap.root_node)
 	if root == null:
@@ -154,18 +267,6 @@ func _armature_name(ap: AnimationPlayer) -> String:
 		return ""
 	return str(sk.get_parent().name)
 
-func _anim_gender(ap: AnimationPlayer) -> String:
-	var root: Node = ap.get_node_or_null(ap.root_node)
-	if root == null:
-		return ""
-	var stack: Array = [root]
-	while not stack.is_empty():
-		var x: Node = stack.pop_back()
-		if x is MeshInstance3D and x.name.to_lower().contains("female"):
-			return "female"
-		for c in x.get_children():
-			stack.append(c)
-	return "male"
 
 func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
 	if ap == null:
@@ -174,7 +275,6 @@ func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
 	if not _anim_cache.has(key):
 		var valid: Array[String] = []
 		var fallback: Array[String] = []
-		var has_gender: bool = false
 		for a in ap.get_animation_list():
 			var low: String = a.to_lower()
 			if low.contains("death") or low.contains("armatureaction") or low.contains("plane"):
@@ -183,47 +283,29 @@ func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
 			if not _clip_is_real(ap.get_animation(a)):
 				continue
 			valid.append(a)
-			if low.contains("man_") or low.contains("female_"):
-				has_gender = true
-		# animal_bird / animal_fox 的片段只有 1~2 条骨骼轨道有多个关键帧，
-		# 过不了「真动画」判定 → 角色完全静止。动物退而求其次用任意可用片段。
 		if valid.is_empty():
 			valid = fallback
-		var gender: String = _anim_gender(ap) if has_gender else ""
 		var arm: String = _armature_name(ap)
 		var idle: String = ""
 		var walk: String = ""
-		var run: String = ""
-		# 两轮：先只认「片段名前缀 = 骨架节点名」的真动画，再退回通用有效片段
 		for pass_index in range(2):
 			for a in valid:
 				var low2: String = a.to_lower()
 				if pass_index == 0 and (arm == "" or not a.begins_with(arm + "|")):
 					continue
-				if gender == "female" and not low2.contains("female"):
-					continue
-				if gender == "male" and low2.contains("female"):
-					continue
 				if idle == "" and low2.contains("idle"):
 					idle = a
 				if walk == "" and low2.contains("walk"):
 					walk = a
-				if run == "" and low2.contains("run"):
-					run = a
 			if idle != "":
 				break
-		if walk == "":
-			walk = run
 		if idle == "" and not valid.is_empty():
 			idle = valid[0]
 		_anim_cache[key] = {"idle": idle, "walk": walk}
-		print("NPC anim model=", ap.get_node_or_null(ap.root_node).name if ap.get_node_or_null(ap.root_node) != null else "?",
-			" gender=", gender, " valid=", valid.size(), " idle=", idle, " walk=", walk)
 	var entry: Dictionary = _anim_cache[key]
 	var target: String = str(entry["walk"]) if (moving and str(entry["walk"]) != "") else str(entry["idle"])
 	if target == "":
 		return
-	# FBX 转出的片段 loop_mode 全是 NONE，播完骨骼回 rest 姿势。强制循环。
 	var an: Animation = ap.get_animation(target)
 	if an != null and an.loop_mode == Animation.LOOP_NONE:
 		an.loop_mode = Animation.LOOP_LINEAR
@@ -231,33 +313,635 @@ func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
 		ap.play(target)
 
 
-func _sync_real_human(h: Dictionary, info: Dictionary) -> void:
+func _on_time_changed(_preset: String) -> void:
+	_night_target = 1.0 if GameState.current_time == "night" else 0.0
+
+
+# ---------------------------------------------------------------------------
+# 构建：店主 / 访客 / 行旅 / 流动池
+# ---------------------------------------------------------------------------
+func _add_human(role: String, index: int, speed: float) -> Dictionary:
+	var h: Dictionary = {
+		"id": index,
+		"role": role,
+		"pos": Vector2.ZERO,
+		"yaw": 0.0,
+		"target_yaw": 0.0,
+		"speed": speed,
+		"speed_mul": 1.0,
+		"scale": 0.94 + float(index % 5) * 0.03,
+		"phase": float(index) * 1.37,
+		"moving": false,
+		"active": true,
+		"anchored": false,
+		"ghost": false,
+		"state": "idle",
+		"state_t": 0.0,
+		"path": [],
+		"path_i": 0,
+		"stuck": 0.0,
+		"visits": 0,
+		"shop": -1,
+		"bench": -1,
+		"partner": -1,
+		"home": Vector2.ZERO,
+		"home_yaw": 0.0,
+		"gate": false,
+		"sit_lift": 0.0,
+	}
+	_humans.append(h)
+	return h
+
+
+func _build_humans() -> void:
+	_humans = []
+	var keeper_n: int = mini(Config.NPC_KEEPER_COUNT, Config.NPC_VILLAGER_COUNT)
+	var keeper_shops: Array[int] = _pick_keeper_shops(keeper_n)
+
+	for i in range(Config.NPC_VILLAGER_COUNT):
+		if i < keeper_n:
+			var h: Dictionary = _add_human("keeper", i, Config.NPC_SPEED * 0.8)
+			var shop_idx: int = keeper_shops[i] if i < keeper_shops.size() else -1
+			h["shop"] = shop_idx
+			if shop_idx >= 0:
+				var shop: Dictionary = _shops[shop_idx]
+				var side: float = float(shop["side"])
+				var home: Vector2 = Vector2(float(shop["keeper_x"]), float(shop["z"]) + randf_range(-1.6, 1.6))
+				h["home"] = home
+				h["pos"] = home
+				h["home_yaw"] = -side * PI * 0.5
+			else:
+				h["home"] = Vector2(Config.SHOP_KEEPER_X, Config.ARCADE_Z_START + 10.0 * float(i))
+				h["pos"] = h["home"]
+				h["home_yaw"] = -PI * 0.5
+			h["yaw"] = h["home_yaw"]
+			h["target_yaw"] = h["home_yaw"]
+			# 店主站在柜台后的 shopfront 占位里，必须豁免占位检测，否则一出生就被卡住
+			h["ghost"] = true
+			h["anchored"] = true
+			h["state"] = "tend"
+			h["state_t"] = randf_range(1.0, 5.0)
+		elif i < Config.NPC_TRAVELER_FROM:
+			var h2: Dictionary = _add_human("visitor", i, Config.NPC_SPEED * 0.82)
+			h2["pos"] = Vector2(randf_range(-LANE_HALF, LANE_HALF), _street_z(0.85))
+			h2["state"] = "stroll"
+			_decide(h2, i)
+		else:
+			var h3: Dictionary = _add_human("traveler", i, Config.NPC_SPEED * 1.05)
+			# 每 3 个行旅里有 1 个走城门（给城市远景留点行人），其余在街内循环
+			h3["gate"] = (i % 3 == 0)
+			# 开局直接散布在街上（否则要等一两分钟才从城门走到步行街）
+			_place_on_street(h3)
+
+	for k in range(Config.NPC_FLOW_POOL):
+		var index: int = Config.NPC_VILLAGER_COUNT + k
+		var hf: Dictionary = _add_human("flow", index, Config.NPC_SPEED)
+		if k < Config.NPC_FLOW_INITIAL:
+			_place_on_street(hf)
+		else:
+			_enter_route(hf, index)
+			hf["active"] = false
+
+
+# 开局把已经在街上的人放到随机位置：85% 落在骑楼样板段
+func _street_z(hot_ratio: float) -> float:
+	if randf() < hot_ratio:
+		return randf_range(HOT_Z_MIN, HOT_Z_MAX)
+	return randf_range(STREET_Z_MIN, STREET_Z_MAX)
+
+
+func _place_on_street(h: Dictionary) -> void:
+	h["pos"] = Vector2(randf_range(-LANE_HALF, LANE_HALF), _street_z(0.85))
+	h["active"] = true
+	h["anchored"] = false
+	h["ghost"] = false
+	h["visits"] = 0
+	h["stuck"] = 0.0
+	h["yaw"] = randf_range(0.0, TAU)
+	h["target_yaw"] = h["yaw"]
+	h["state"] = "stroll"
+	_decide(h, int(h["id"]))
+
+
+# 店主优先放在骑楼样板段（相机主要看这段），沿 z 均匀取点
+func _pick_keeper_shops(n: int) -> Array[int]:
+	var cand: Array[int] = []
+	for i in range(_shops.size()):
+		var z: float = float(_shops[i]["z"])
+		if z >= Config.ARCADE_Z_START + 4.0 and z <= Config.ARCADE_Z_END - 4.0:
+			cand.append(i)
+	if cand.size() < n:
+		cand = []
+		for i in range(_shops.size()):
+			cand.append(i)
+	var out: Array[int] = []
+	if cand.is_empty() or n <= 0:
+		return out
+	cand.sort_custom(func(a: int, b: int) -> bool:
+		return float(_shops[a]["z"]) < float(_shops[b]["z"]))
+	var last: int = -1
+	for k in range(n):
+		var idx: int = int(round(float(k) * float(cand.size() - 1) / float(maxi(n - 1, 1))))
+		if idx == last and idx + 1 < cand.size():
+			idx += 1
+		last = idx
+		out.append(cand[idx])
+	return out
+
+
+# ---------------------------------------------------------------------------
+# 路网：城门 → 路肩 → 步行街入口；街内一律走 |x| <= LANE_HALF 的安全带
+# ---------------------------------------------------------------------------
+func _enter_path(gi: int, lane_x: float, use_gate: bool) -> Array:
+	var e: float = ROAD_EDGE
+	if not use_gate:
+		# 街口进出：直接出现在步行街两端（z=±182 仍在纵向道路上，两侧无建筑）
+		var sz: float = 182.0 if gi % 2 == 0 else -182.0
+		return [Vector2(lane_x, sz), Vector2(lane_x, sz - signf(sz) * 6.0)]
+	match gi % 4:
+		0:  # 北门 (0, +258.5)
+			return [Vector2(e, 250.0), Vector2(e, 184.0), Vector2(lane_x, 176.0)]
+		1:  # 南门 (0, -258.5)
+			return [Vector2(-e, -250.0), Vector2(-e, -184.0), Vector2(lane_x, -176.0)]
+		2:  # 东门 (+258.5, 0)
+			return [Vector2(250.0, e), Vector2(16.5, e), Vector2(15.5, 0.0), Vector2(lane_x, 0.0)]
+		_:  # 西门 (-258.5, 0)
+			return [Vector2(-250.0, -e), Vector2(-16.5, -e), Vector2(-15.5, 0.0), Vector2(lane_x, 0.0)]
+
+
+func _exit_path(gi: int, lane_x: float, from: Vector2, use_gate: bool) -> Array:
+	var e: float = ROAD_EDGE
+	var pts: Array = []
+	var entry_z: float = 0.0
+	if not use_gate:
+		entry_z = 176.0 if gi % 2 == 0 else -176.0
+		pts = [Vector2(lane_x, entry_z), Vector2(lane_x, entry_z + signf(entry_z) * 6.0)]
+	else:
+		match gi % 4:
+			0:
+				entry_z = 176.0
+				pts = [Vector2(lane_x, 176.0), Vector2(e, 184.0), Vector2(e, 250.0)]
+			1:
+				entry_z = -176.0
+				pts = [Vector2(lane_x, -176.0), Vector2(-e, -184.0), Vector2(-e, -250.0)]
+			2:
+				pts = [Vector2(lane_x, 0.0), Vector2(15.5, 0.0), Vector2(16.5, e), Vector2(250.0, e)]
+			_:
+				pts = [Vector2(lane_x, 0.0), Vector2(-15.5, 0.0), Vector2(-16.5, -e), Vector2(-250.0, -e)]
+	var out: Array = []
+	# 先在安全带里把 z 走到入口，再出街
+	if absf(from.y - entry_z) > 6.0:
+		out.append(Vector2(clampf(from.x, -LANE_HALF, LANE_HALF), entry_z))
+	for p in pts:
+		out.append(p)
+	return out
+
+
+func _enter_route(h: Dictionary, index: int) -> void:
+	var gi: int = (index + int(_time * 0.13)) % GATES.size()
+	var lane_x: float = randf_range(-LANE_HALF, LANE_HALF)
+	var use_gate: bool = bool(h["gate"])
+	var path: Array = _enter_path(gi, lane_x, use_gate)
+	h["pos"] = path[0]
+	h["path"] = path
+	h["path_i"] = 1
+	h["state"] = "walk"
+	h["visits"] = 0
+	h["active"] = true
+	h["anchored"] = false
+	h["ghost"] = false
+	h["speed_mul"] = 1.0
+	h["stuck"] = 0.0
+	var d: Vector2 = (path[1] as Vector2) - (path[0] as Vector2)
+	h["target_yaw"] = atan2(d.x, d.y)
+	h["yaw"] = h["target_yaw"]
+
+
+func _actor_free(p: Vector2) -> bool:
+	return Placement.is_free_actor(Placement.box_at(
+		Vector3(p.x, Config.GROUND_Y + 0.9, p.y), BODY_SIZE))
+
+
+# 沿 path 走一步；返回 true 表示已走完
+func _advance(h: Dictionary, dt: float) -> bool:
+	var path: Array = h["path"]
+	var i: int = int(h["path_i"])
+	if path.is_empty() or i >= path.size():
+		return true
+	var pos: Vector2 = h["pos"]
+	var target: Vector2 = path[i]
+	var to: Vector2 = target - pos
+	var dist: float = to.length()
+	var v: float = float(h["speed"]) * float(h["speed_mul"]) * _speed_scale
+	var step: float = v * dt
+	if dist <= maxf(step, 0.18):
+		h["pos"] = target
+		h["path_i"] = i + 1
+		h["stuck"] = 0.0
+		return int(h["path_i"]) >= path.size()
+	var dir: Vector2 = to / dist
+	var next_pos: Vector2 = pos + dir * step
+	if not bool(h["ghost"]) and not _actor_free(next_pos):
+		var candidates: Array[Vector2] = [
+			pos + Vector2(dir.x * step, 0.0),
+			pos + Vector2(0.0, dir.y * step),
+			pos + Vector2(-dir.y, dir.x) * step,
+			pos + Vector2(dir.y, -dir.x) * step,
+		]
+		var found: bool = false
+		for c in candidates:
+			if _actor_free(c):
+				next_pos = c
+				found = true
+				break
+		if not found:
+			h["stuck"] = float(h["stuck"]) + dt
+			if float(h["stuck"]) > 1.2:
+				h["path_i"] = i + 1
+				h["stuck"] = 0.0
+			return int(h["path_i"]) >= path.size()
+	h["pos"] = next_pos
+	h["target_yaw"] = atan2(dir.x, dir.y)
+	h["moving"] = true
+	h["stuck"] = 0.0
+	return false
+
+
+func _nearest_human(index: int, radius: float, allow_keeper: bool = false) -> int:
+	var best: int = -1
+	var best_d: float = radius
+	var p: Vector2 = _humans[index]["pos"]
+	for j in range(_humans.size()):
+		if j == index:
+			continue
+		var o: Dictionary = _humans[j]
+		if not bool(o["active"]):
+			continue
+		if not allow_keeper and str(o["role"]) == "keeper":
+			continue
+		var d: float = p.distance_to(o["pos"] as Vector2)
+		if d < best_d:
+			best_d = d
+			best = j
+	return best
+
+
+# ---------------------------------------------------------------------------
+# 决策：逛店 / 交谈 / 歇脚 / 继续漫步 / 离开
+# ---------------------------------------------------------------------------
+func _decide(h: Dictionary, index: int) -> void:
+	var role: String = str(h["role"])
+	var visits: int = int(h["visits"])
+	var max_visits: int = 1 if role == "flow" else 2
+	if role != "visitor" and visits >= max_visits:
+		_start_leave(h, index)
+		return
+	var r: float = randf()
+	if r < 0.42 and _start_browse(h):
+		return
+	if r < 0.56 and _start_chat(h, index):
+		return
+	if r < 0.68 and _start_sit(h):
+		return
+	_start_stroll(h)
+
+
+func _start_stroll(h: Dictionary) -> void:
+	var p: Vector2 = h["pos"]
+	var tz: float
+	if p.y < HOT_Z_MIN or p.y > HOT_Z_MAX:
+		# 人在样板段之外：65% 概率直接往样板段走
+		tz = randf_range(HOT_Z_MIN, HOT_Z_MAX) if randf() < 0.65 else \
+			clampf(p.y + randf_range(-30.0, 30.0), STREET_Z_MIN, STREET_Z_MAX)
+	else:
+		# 样板段内：只走一小段（≤28m），避免一个人闷头走一分钟什么都不做
+		tz = clampf(p.y + randf_range(-28.0, 28.0), STREET_Z_MIN, STREET_Z_MAX)
+	var lane_x: float = randf_range(-LANE_HALF, LANE_HALF)
+	h["path"] = [Vector2(lane_x, tz)]
+	h["path_i"] = 0
+	h["state"] = "stroll"
+	h["anchored"] = false
+	h["speed_mul"] = randf_range(0.7, 0.95)
+
+
+func _start_browse(h: Dictionary) -> bool:
+	if _shops.is_empty():
+		return false
+	var p: Vector2 = h["pos"]
+	# 只挑 70m 内的店，避免横穿整条街；65% 概率优先骑楼样板段的店
+	var cand: Array[int] = []
+	for i in range(_shops.size()):
+		var sz: float = float(_shops[i]["z"])
+		if absf(sz - p.y) > 70.0:
+			continue
+		if randf() < 0.65 and (sz < HOT_Z_MIN or sz > HOT_Z_MAX):
+			continue
+		cand.append(i)
+	if cand.is_empty():
+		return false
+	var shop_idx: int = cand[randi() % cand.size()]
+	var shop: Dictionary = _shops[shop_idx]
+	var base: Vector2 = Vector2(float(shop["customer_x"]), float(shop["z"]))
+	var spot: Vector2 = base
+	var ok: bool = false
+	for dz in [0.0, 1.2, -1.2, 2.2, -2.2, 3.0, -3.0]:
+		var c: Vector2 = base + Vector2(0.0, float(dz))
+		if _actor_free(c):
+			spot = c
+			ok = true
+			break
+	if not ok:
+		return false
+	h["shop"] = shop_idx
+	h["path"] = [Vector2(clampf(p.x, -LANE_HALF, LANE_HALF), spot.y), spot]
+	h["path_i"] = 0
+	h["state"] = "to_shop"
+	h["anchored"] = false
+	h["speed_mul"] = randf_range(0.75, 0.95)
+	return true
+
+
+func _start_sit(h: Dictionary) -> bool:
+	if _benches.is_empty():
+		return false
+	var free: Array[int] = []
+	for i in range(_benches.size()):
+		if not bool(_benches[i]["taken"]):
+			free.append(i)
+	if free.is_empty():
+		return false
+	var bi: int = free[randi() % free.size()]
+	var bench: Dictionary = _benches[bi]
+	var bp: Vector2 = bench["pos"]
+	var side: float = float(bench["side"])
+	# 长椅本体是占位，先走到它朝街心一侧的空地
+	var approach: Vector2 = Vector2(bp.x - side * 0.95, bp.y)
+	if not _actor_free(approach):
+		return false
+	bench["taken"] = true
+	h["bench"] = bi
+	h["path"] = [Vector2(clampf((h["pos"] as Vector2).x, -LANE_HALF, LANE_HALF), bp.y), approach]
+	h["path_i"] = 0
+	h["state"] = "to_bench"
+	h["anchored"] = false
+	h["speed_mul"] = 0.8
+	return true
+
+
+func _start_chat(h: Dictionary, index: int) -> bool:
+	var j: int = _nearest_human(index, 9.0)
+	if j < 0:
+		return false
+	var other: Dictionary = _humans[j]
+	var st: String = str(other["state"])
+	if st == "chat" or st == "sit" or st == "hail" or st == "tend" or st == "arrange":
+		return false
+	var p: Vector2 = h["pos"]
+	var q: Vector2 = other["pos"]
+	var d: Vector2 = p - q
+	if d.length() < 0.05:
+		return false
+	var stop: Vector2 = q + d.normalized() * 0.95
+	if not _actor_free(stop):
+		return false
+	var t: float = randf_range(5.0, 10.0)
+	h["partner"] = j
+	h["path"] = [stop]
+	h["path_i"] = 0
+	h["state"] = "to_chat"
+	h["anchored"] = false
+	h["speed_mul"] = 0.85
+	# 对方立刻停下并转向这边
+	other["partner"] = index
+	other["state"] = "chat"
+	other["state_t"] = t + 2.0
+	other["anchored"] = true
+	other["path"] = []
+	other["path_i"] = 0
+	other["target_yaw"] = atan2(-d.x, -d.y)
+	return true
+
+
+func _start_leave(h: Dictionary, index: int) -> void:
+	var gi: int = (index + int(_time * 0.17) + 1) % GATES.size()
+	h["path"] = _exit_path(gi, randf_range(-LANE_HALF, LANE_HALF), h["pos"] as Vector2, bool(h["gate"]))
+	h["path_i"] = 0
+	h["state"] = "leave"
+	h["anchored"] = false
+	h["speed_mul"] = 1.05
+
+
+func _release(h: Dictionary) -> void:
+	var bi: int = int(h["bench"])
+	if bi >= 0 and bi < _benches.size():
+		_benches[bi]["taken"] = false
+	h["bench"] = -1
+	var pi: int = int(h["partner"])
+	if pi >= 0 and pi < _humans.size():
+		var o: Dictionary = _humans[pi]
+		if int(o["partner"]) == int(h.get("id", -1)):
+			o["partner"] = -1
+			if str(o["state"]) == "chat":
+				o["state_t"] = 0.0
+	h["partner"] = -1
+
+
+func _on_arrive(h: Dictionary, index: int) -> void:
+	var st: String = str(h["state"])
+	match st:
+		"walk":
+			_decide(h, index)
+		"stroll":
+			_decide(h, index)
+		"to_shop":
+			h["state"] = "browse"
+			h["state_t"] = randf_range(4.0, 9.0)
+			h["anchored"] = true
+			var si: int = int(h["shop"])
+			if si >= 0 and si < _shops.size():
+				h["target_yaw"] = float(_shops[si]["side"]) * PI * 0.5
+		"to_bench":
+			var bi: int = int(h["bench"])
+			if bi >= 0 and bi < _benches.size():
+				var bside: float = float(_benches[bi]["side"])
+				# 坐姿下髋关节在节点后方 0.243m、小腿在节点后方 0.014m：
+				# 节点放在椅心朝街心 0.30m，屁股落在椅面、膝盖与小腿伸出椅沿外。
+				h["pos"] = (_benches[bi]["pos"] as Vector2) + Vector2(-bside * SIT_FORWARD, 0.0)
+				h["target_yaw"] = float(_benches[bi]["yaw"])
+				h["yaw"] = h["target_yaw"]
+			h["state"] = "sit"
+			h["state_t"] = randf_range(12.0, 24.0)
+			h["anchored"] = true
+			h["ghost"] = true
+			h["sit_lift"] = SIT_LIFT
+		"to_chat":
+			h["state"] = "chat"
+			h["state_t"] = randf_range(5.0, 10.0)
+			h["anchored"] = true
+		"leave":
+			if str(h["role"]) == "flow":
+				h["active"] = false
+			else:
+				_enter_route(h, index)
+
+
+# ---------------------------------------------------------------------------
+# 每帧更新
+# ---------------------------------------------------------------------------
+func _update_keeper(h: Dictionary, index: int, dt: float) -> void:
+	var st: String = str(h["state"])
+	if st == "arrange":
+		h["anchored"] = false
+		if _advance(h, dt):
+			h["state"] = "tend"
+			h["state_t"] = randf_range(3.0, 7.0)
+			h["anchored"] = true
+			h["target_yaw"] = h["home_yaw"]
+		return
+	h["anchored"] = true
+	h["state_t"] = float(h["state_t"]) - dt
+	if st == "tend" or st == "greet":
+		# 迎客：街面上有人靠近就转身看过去
+		var j: int = _nearest_human(index, 4.0)
+		if j >= 0:
+			var d: Vector2 = (_humans[j]["pos"] as Vector2) - (h["pos"] as Vector2)
+			if d.length() > 0.4:
+				h["target_yaw"] = atan2(d.x, d.y)
+		elif st == "tend":
+			h["target_yaw"] = h["home_yaw"]
+	if float(h["state_t"]) > 0.0:
+		return
+	var r: float = randf()
+	if r < 0.34:
+		h["state"] = "tend"
+		h["state_t"] = randf_range(3.0, 7.0)
+		h["target_yaw"] = h["home_yaw"]
+	elif r < 0.58:
+		h["state"] = "hail"
+		h["state_t"] = randf_range(2.2, 3.6)
+		h["target_yaw"] = h["home_yaw"]
+	elif r < 0.84:
+		var home: Vector2 = h["home"]
+		var dz: float = randf_range(0.8, 1.5) * (1.0 if randf() < 0.5 else -1.0)
+		h["state"] = "arrange"
+		h["path"] = [home + Vector2(0.0, dz), home]
+		h["path_i"] = 0
+		h["speed_mul"] = 0.7
+	else:
+		h["state"] = "greet"
+		h["state_t"] = randf_range(2.0, 3.4)
+
+
+func _update_walker(h: Dictionary, index: int, dt: float) -> void:
+	var st: String = str(h["state"])
+	if st == "chat":
+		h["anchored"] = true
+		h["state_t"] = float(h["state_t"]) - dt
+		var pi: int = int(h["partner"])
+		if pi >= 0 and pi < _humans.size():
+			var d: Vector2 = (_humans[pi]["pos"] as Vector2) - (h["pos"] as Vector2)
+			if d.length() > 0.2:
+				h["target_yaw"] = atan2(d.x, d.y)
+		if float(h["state_t"]) <= 0.0:
+			_release(h)
+			_decide(h, index)
+		return
+	if st == "browse" or st == "sit":
+		h["anchored"] = true
+		h["state_t"] = float(h["state_t"]) - dt
+		if float(h["state_t"]) <= 0.0:
+			h["visits"] = int(h["visits"]) + 1
+			h["ghost"] = false
+			h["sit_lift"] = 0.0
+			_release(h)
+			_decide(h, index)
+		return
+	# 行进态
+	h["anchored"] = false
+	if _advance(h, dt):
+		_on_arrive(h, index)
+
+
+func _separate() -> void:
+	var n: int = _humans.size()
+	for i in range(n):
+		var a: Dictionary = _humans[i]
+		if not bool(a["active"]):
+			continue
+		var pa: Vector2 = a["pos"]
+		for j in range(i + 1, n):
+			var b: Dictionary = _humans[j]
+			if not bool(b["active"]):
+				continue
+			var d: Vector2 = pa - (b["pos"] as Vector2)
+			var len: float = d.length()
+			if len >= SEP_RADIUS:
+				continue
+			if len < 0.0001:
+				d = Vector2(0.01, 0.01)
+				len = d.length()
+			var push: Vector2 = d / len * (SEP_RADIUS - len)
+			var a_fixed: bool = bool(a["anchored"]) or bool(a["ghost"])
+			var b_fixed: bool = bool(b["anchored"]) or bool(b["ghost"])
+			if a_fixed and b_fixed:
+				continue
+			if not a_fixed:
+				_try_shift(a, push * (1.0 if b_fixed else 0.5))
+			if not b_fixed:
+				_try_shift(b, -push * (1.0 if a_fixed else 0.5))
+			pa = a["pos"]
+
+
+func _try_shift(h: Dictionary, delta: Vector2) -> void:
+	var np: Vector2 = (h["pos"] as Vector2) + delta
+	if bool(h["ghost"]) or _actor_free(np):
+		h["pos"] = np
+
+
+func _update_flow_spawner(dt: float) -> void:
+	_spawn_timer -= dt
+	if _spawn_timer > 0.0:
+		return
+	_spawn_timer = randf_range(0.8, 1.8)
+	for i in range(_humans.size()):
+		var h: Dictionary = _humans[i]
+		if str(h["role"]) == "flow" and not bool(h["active"]):
+			_enter_route(h, i)
+			return
+
+
+# ---------------------------------------------------------------------------
+# 渲染同步
+# ---------------------------------------------------------------------------
+func _sync_human(h: Dictionary, info: Dictionary) -> void:
 	var node: Node3D = info["node"] as Node3D
 	if node == null:
 		return
 	if not bool(h["active"]):
 		node.visible = false
 		return
-	node.visible = true
-	_play_cached_anim(info.get("anim") as AnimationPlayer, bool(h["moving"]))
 	var pos: Vector2 = h["pos"]
-	var yaw: float = float(h["yaw"])
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null and cam.global_position.distance_to(Vector3(pos.x, 0.0, pos.y)) > VISIBLE_RANGE:
+		node.visible = false
+		return
+	node.visible = true
+	_play_human_anim(h, info)
 	var s: float = float(h["scale"])
 	var model_s: float = float(info.get("scale", 1.0))
 	var bob: float = 0.0
-	var sway: float = 0.0
 	if bool(h["moving"]):
-		bob = absf(sin(_time * 7.0 + float(h["phase"]))) * 0.045 * s
-		sway = sin(_time * 7.0 + float(h["phase"])) * 0.035
-	# 必须带上模型缩放：旧实现每帧用未缩放 basis 覆盖 transform，
+		bob = absf(sin(_time * 7.0 + float(h["phase"]))) * 0.028 * s
+	# 必须带模型缩放：旧实现每帧用未缩放 basis 覆盖 transform，
 	# instance_model 设好的缩放被丢弃，人物以 4.84m 原生高度渲染（巨人）。
-	var basis: Basis = (Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, sway)).scaled(
+	# 另外 Basis.scaled() 是全局轴缩放，必须先缩放再旋转。
+	var basis: Basis = Basis(Vector3.UP, float(h["yaw"])) * Basis.from_scale(
 		Vector3(model_s, model_s, model_s))
 	node.transform = Transform3D(basis, Vector3(
-		pos.x, Config.GROUND_Y - float(info["offset"]) + bob, pos.y))
+		pos.x, Config.GROUND_Y - float(info["offset"]) + bob + float(h["sit_lift"]), pos.y))
 
 
-func _sync_real_critter(c: Dictionary, info: Dictionary, idx: int) -> void:
+func _sync_critter(c: Dictionary, info: Dictionary) -> void:
 	var node: Node3D = info["node"] as Node3D
 	if node == null:
 		return
@@ -268,172 +952,22 @@ func _sync_real_critter(c: Dictionary, info: Dictionary, idx: int) -> void:
 		bob = absf(sin(_time * 8.0 + float(c["phase"]))) * 0.025
 	var cs: float = float(info.get("scale", 1.0))
 	node.transform = Transform3D(
-		Basis(Vector3.UP, float(c["yaw"])).scaled(Vector3(cs, cs, cs)),
+		Basis(Vector3.UP, float(c["yaw"])) * Basis.from_scale(Vector3(cs, cs, cs)),
 		Vector3(pos.x, Config.GROUND_Y - float(info["offset"]) + bob, pos.y))
 
 
-func _on_time_changed(_preset: String) -> void:
-	_night_target = 1.0 if GameState.current_time == "night" else 0.0
+func _sync_all() -> void:
+	for i in range(_humans.size()):
+		if _human_nodes.has(i):
+			_sync_human(_humans[i], _human_nodes[i])
+	for idx in range(_critters.size()):
+		if _critter_nodes.has(idx):
+			_sync_critter(_critters[idx], _critter_nodes[idx])
 
 
-func _new_material(color: Color, roughness: float) -> StandardMaterial3D:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = roughness
-	mat.metallic = 0.0
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	return mat
-
-
-func _new_multimesh(mesh: Mesh, count: int) -> MultiMesh:
-	var mm: MultiMesh = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = count
-	return mm
-
-
-func _build_multimeshes() -> void:
-	var box: BoxMesh = BoxMesh.new()
-	box.size = Vector3.ONE
-
-	var keeper_n: int = mini(Config.NPC_KEEPER_COUNT, Config.NPC_VILLAGER_COUNT)
-	var traveler_n: int = maxi(0, Config.NPC_VILLAGER_COUNT - Config.NPC_TRAVELER_FROM)
-	var warm_n: int = Config.NPC_VILLAGER_COUNT - traveler_n
-	var cool_n: int = traveler_n + Config.NPC_FLOW_POOL
-	var human_n: int = warm_n + cool_n
-
-	_mm_body_warm = _new_multimesh(box, warm_n)
-	_node_body_warm.multimesh = _mm_body_warm
-	_node_body_warm.material_override = _new_material(Config.COL_WOOD, 0.9)
-
-	_mm_body_cool = _new_multimesh(box, cool_n)
-	_node_body_cool.multimesh = _mm_body_cool
-	_node_body_cool.material_override = _new_material(Config.COL_GLASS, 0.8)
-
-	_mm_heads = _new_multimesh(box, human_n)
-	_node_heads.multimesh = _mm_heads
-	_node_heads.material_override = _new_material(Color(0.86, 0.72, 0.58, 1.0), 0.95)
-
-	_mm_limbs = _new_multimesh(box, human_n * 4)
-	_node_limbs.multimesh = _mm_limbs
-	_node_limbs.material_override = _new_material(Color(0.22, 0.21, 0.24, 1.0), 0.95)
-
-	_mm_animals = _new_multimesh(box, Config.NPC_ANIMAL_COUNT * PARTS_PER_CRITTER)
-	_node_animals.multimesh = _mm_animals
-	_node_animals.material_override = _new_material(Color(0.58, 0.46, 0.36, 1.0), 1.0)
-
-	_mm_smalls = _new_multimesh(box, Config.NPC_SMALL_COUNT * PARTS_PER_CRITTER)
-	_node_smalls.multimesh = _mm_smalls
-	_node_smalls.material_override = _new_material(Color(0.74, 0.52, 0.30, 1.0), 1.0)
-
-
-func _gate_in(gate_index: int, inset: float) -> Vector2:
-	var gate: Vector2 = GATES[gate_index % GATES.size()]
-	return gate - Vector2(signf(gate.x), signf(gate.y)) * inset
-
-
-func _street_z(slot: int) -> float:
-	var slots: int = maxi(Config.SHOP_Z_POSITIONS - 1, 1)
-	var t: float = clampf(float(slot) / float(slots), 0.0, 1.0)
-	return Config.ARCADE_Z_START + t * (Config.ARCADE_Z_END - Config.ARCADE_Z_START)
-
-
-func _add_human(role: String, warm: bool, pos: Vector2, wps: Array, speed: float, body_idx: int, index: int) -> void:
-	_humans.append({
-		"role": role,
-		"warm": warm,
-		"pos": pos,
-		"wps": wps,
-		"wp": 0,
-		"dwell": randf_range(0.0, 0.5),
-		"yaw": 0.0,
-		"speed": speed,
-		"scale": 0.94 + float(index % 5) * 0.03,
-		"phase": float(index) * 1.37,
-		"moving": false,
-		"active": true,
-		"body_idx": body_idx,
-		"head_idx": index,
-		"limb_base": index * 4,
-	})
-
-
-func _set_traveler_route(h: Dictionary, index: int) -> void:
-	var gi: int = (index + int(_time * 0.13)) % GATES.size()
-	var exit_i: int = (gi + 1 + index % 3) % GATES.size()
-	var start: Vector2 = _gate_in(gi, 8.0)
-	var exit: Vector2 = _gate_in(exit_i, 8.0)
-	h["pos"] = start
-	h["wps"] = [start, Vector2(0.0, 0.0), exit]
-	h["wp"] = 0
-	h["active"] = true
-	h["dwell"] = 0.0
-
-
-func _set_flow_route(h: Dictionary, index: int) -> void:
-	var gi: int = (index * 3 + int(_time * 0.21)) % GATES.size()
-	var exit_i: int = (gi + 2 + index % 2) % GATES.size()
-	var start: Vector2 = _gate_in(gi, 6.0)
-	var shop: Vector2 = Vector2(
-		DOOR_X if index % 2 == 0 else -DOOR_X,
-		_street_z(2 + (index * 3) % maxi(Config.SHOP_Z_POSITIONS - 4, 1)),
-	)
-	h["pos"] = start
-	h["wps"] = [start, shop, _gate_in(exit_i, 6.0)]
-	h["wp"] = 0
-	h["active"] = true
-	h["dwell"] = 0.0
-
-
-func _build_humans() -> void:
-	_humans = []
-	var warm_cursor: int = 0
-	var cool_cursor: int = 0
-	var keeper_n: int = mini(Config.NPC_KEEPER_COUNT, Config.NPC_VILLAGER_COUNT)
-	var traveler_n: int = maxi(0, Config.NPC_VILLAGER_COUNT - Config.NPC_TRAVELER_FROM)
-
-	for i in range(Config.NPC_VILLAGER_COUNT):
-		if i < keeper_n:
-			# 店主：店铺门口小幅走动，朝向步行街
-			var slot: int = int(round(float(i + 1) * float(Config.SHOP_Z_POSITIONS) / float(keeper_n + 1)))
-			var z: float = _street_z(slot)
-			var x: float = DOOR_X if i % 2 == 0 else -DOOR_X
-			var door: Vector2 = Vector2(x, z)
-			var yaw: float = -PI * 0.5 if x > 0.0 else PI * 0.5
-			_add_human("keeper", true, door, [door + Vector2(-1.0, -0.5), door + Vector2(1.0, 0.5)],
-				Config.NPC_SPEED * 0.45, warm_cursor, i)
-			var h: Dictionary = _humans[_humans.size() - 1]
-			h["yaw"] = yaw
-			warm_cursor += 1
-		elif i < Config.NPC_TRAVELER_FROM:
-			# 访客：沿步行街 z 轴来回
-			var x: float = 1.6 if i % 2 == 0 else -1.6
-			var z: float = _street_z(3 + (i * 5) % maxi(Config.SHOP_Z_POSITIONS - 6, 1))
-			var a: Vector2 = Vector2(x, Config.ARCADE_Z_START + 2.0)
-			var b: Vector2 = Vector2(x, Config.ARCADE_Z_END - 2.0)
-			_add_human("visitor", true, Vector2(x, z), [a, b], Config.NPC_SPEED, warm_cursor, i)
-			warm_cursor += 1
-		else:
-			# 行旅：四门进出，穿过中心后可换门离开
-			var h: Dictionary = {}
-			_add_human("traveler", false, Vector2.ZERO, [], Config.NPC_SPEED * 1.1, cool_cursor, i)
-			h = _humans[_humans.size() - 1]
-			_set_traveler_route(h, i)
-			cool_cursor += 1
-
-	# 流动人口池：22 个实例，初始 14 个在途，其余休眠后由生成器唤醒
-	for k in range(Config.NPC_FLOW_POOL):
-		var index: int = Config.NPC_VILLAGER_COUNT + k
-		_add_human("flow", false, Vector2.ZERO, [], Config.NPC_SPEED, cool_cursor, index)
-		var h: Dictionary = _humans[_humans.size() - 1]
-		_set_flow_route(h, index)
-		if k >= Config.NPC_FLOW_INITIAL:
-			h["active"] = false
-		cool_cursor += 1
-
-
+# ---------------------------------------------------------------------------
+# 动物（沿用原有随机漫步）
+# ---------------------------------------------------------------------------
 func _build_critters() -> void:
 	_critters = []
 	for i in range(Config.NPC_ANIMAL_COUNT):
@@ -470,102 +1004,27 @@ func _build_critters() -> void:
 		})
 
 
-func _write(mm: MultiMesh, index: int, pos: Vector3, size: Vector3, yaw: float) -> void:
-	# 先缩放再旋转（局部缩放）；Basis.scaled() 是全局轴缩放，旋转后长宽会错位
-	var basis: Basis = Basis(Vector3.UP, yaw) * Basis.from_scale(size)
-	mm.set_instance_transform(index, Transform3D(basis, pos))
-
-
-func _hide(mm: MultiMesh, index: int) -> void:
-	mm.set_instance_transform(index, Transform3D(
-		Basis().scaled(Vector3(HIDDEN, HIDDEN, HIDDEN)),
-		Vector3(0.0, -1000.0, 0.0),
-	))
-
-
-func _move_human(h: Dictionary, dt: float, index: int) -> void:
-	if h["dwell"] > 0.0:
-		h["dwell"] = float(h["dwell"]) - dt
-		h["moving"] = false
-		return
-	var wps: Array = h["wps"]
-	if wps.is_empty():
-		h["moving"] = false
-		return
-	var target: Vector2 = wps[int(h["wp"])]
-	var to: Vector2 = target - h["pos"]
-	var dist: float = to.length()
-	var step: float = float(h["speed"]) * _speed_scale * dt
-	if dist <= maxf(step, 0.25):
-		h["pos"] = target
-		h["wp"] = (int(h["wp"]) + 1) % wps.size()
-		if int(h["wp"]) == 0:
-			if str(h["role"]) == "traveler":
-				_set_traveler_route(h, index)
-			elif str(h["role"]) == "flow":
-				h["active"] = false
-				h["dwell"] = randf_range(1.0, 2.0)
-			else:
-				h["dwell"] = randf_range(0.3, 0.9)
-		else:
-			h["dwell"] = randf_range(0.2, 0.7)
-		h["moving"] = false
-		return
-	var dir: Vector2 = to / dist
-	var next_pos: Vector2 = h["pos"] + dir * step
-	# 占位避障：只避让建筑/树/店铺（occupied），道路与步行街廊道（reserved）可以走。
-	# 旧实现用 is_free 会把 reserved 也算成阻挡，步行街上的 NPC 全部原地卡死。
-	var body_box: AABB = Placement.box_at(
-		Vector3(next_pos.x, Config.GROUND_Y + 0.9, next_pos.y),
-		Vector3(0.7, 1.8, 0.7))
-	if not Placement.is_free_actor(body_box):
-		var axis_x: Vector2 = h["pos"] + Vector2(dir.x * step, 0.0)
-		var axis_z: Vector2 = h["pos"] + Vector2(0.0, dir.y * step)
-		if Placement.is_free_actor(Placement.box_at(
-				Vector3(axis_x.x, Config.GROUND_Y + 0.9, axis_x.y),
-				Vector3(0.7, 1.8, 0.7))):
-			next_pos = axis_x
-		elif Placement.is_free_actor(Placement.box_at(
-				Vector3(axis_z.x, Config.GROUND_Y + 0.9, axis_z.y),
-				Vector3(0.7, 1.8, 0.7))):
-			next_pos = axis_z
-		else:
-			# 被建筑挡住：跳过当前路点，避免永久顶墙
-			h["wp"] = (int(h["wp"]) + 1) % wps.size()
-			h["moving"] = false
-			return
-	h["pos"] = next_pos
-	h["yaw"] = atan2(dir.x, dir.y)
-	h["moving"] = true
-
-
 func _move_critter(c: Dictionary, dt: float) -> void:
 	if c["dwell"] > 0.0:
 		c["dwell"] = float(c["dwell"]) - dt
 		c["moving"] = false
 		return
-	var to: Vector2 = c["target"] - c["pos"]
+	var to: Vector2 = (c["target"] as Vector2) - (c["pos"] as Vector2)
 	var dist: float = to.length()
 	var step: float = float(c["speed"]) * _speed_scale * dt
 	if dist <= maxf(step, 0.2):
-		var offset: Vector2 = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
-		if offset.length() < 0.001:
-			offset = Vector2.RIGHT
-		c["target"] = c["home"] + offset.normalized() * randf_range(0.5, float(c["radius"]))
+		c["target"] = (c["home"] as Vector2) + _rand_offset() * randf_range(0.5, float(c["radius"]))
 		c["dwell"] = randf_range(0.2, 1.2)
 		c["moving"] = false
 		return
 	var dir: Vector2 = to / dist
-	var next_pos: Vector2 = c["pos"] + dir * step
+	var next_pos: Vector2 = (c["pos"] as Vector2) + dir * step
 	var animal_box: AABB = Placement.box_at(
 		Vector3(next_pos.x, Config.GROUND_Y + 0.4, next_pos.y),
 		Vector3(0.9, 0.8, 1.3))
 	if not Placement.is_free_actor(animal_box):
 		# 撞到占位就换一个随机目标，不穿模
-		var offset: Vector2 = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
-		if offset.length() < 0.001:
-			offset = Vector2.RIGHT
-		c["target"] = c["home"] + offset.normalized() * randf_range(0.5, float(c["radius"]))
+		c["target"] = (c["home"] as Vector2) + _rand_offset() * randf_range(0.5, float(c["radius"]))
 		c["moving"] = false
 		return
 	c["pos"] = next_pos
@@ -573,91 +1032,11 @@ func _move_critter(c: Dictionary, dt: float) -> void:
 	c["moving"] = true
 
 
-func _update_flow_spawner(dt: float) -> void:
-	_spawn_timer -= dt
-	if _spawn_timer > 0.0:
-		return
-	_spawn_timer = randf_range(1.0, 2.0)
-	for i in range(_humans.size()):
-		var h: Dictionary = _humans[i]
-		if str(h["role"]) == "flow" and not bool(h["active"]):
-			_set_flow_route(h, i)
-			return
-
-
-func _render_humans() -> void:
-	for i in range(_humans.size()):
-		var h: Dictionary = _humans[i]
-		var warm: bool = bool(h["warm"])
-		var mm: MultiMesh = _mm_body_warm if warm else _mm_body_cool
-		var bi: int = int(h["body_idx"])
-		var hi: int = int(h["head_idx"])
-		var lb: int = int(h["limb_base"])
-		# 近景 GLB 人物：隐藏对应 MultiMesh 实例，避免两套躯体重叠穿模
-		if _human_nodes.has(i):
-			_sync_real_human(h, _human_nodes[i])
-			_hide(mm, bi)
-			_hide(_mm_heads, hi)
-			for k in range(4):
-				_hide(_mm_limbs, lb + k)
-			continue
-		if not bool(h["active"]):
-			_hide(mm, bi)
-			_hide(_mm_heads, hi)
-			for k in range(4):
-				_hide(_mm_limbs, lb + k)
-			continue
-
-		var s: float = float(h["scale"])
-		var pos: Vector2 = h["pos"]
-		var yaw: float = float(h["yaw"])
-		var forward: Vector2 = Vector2(sin(yaw), cos(yaw))
-		var right: Vector2 = Vector2(cos(yaw), -sin(yaw))
-		var swing: float = sin(_time * 6.5 + float(h["phase"])) * (0.13 * s if bool(h["moving"]) else 0.0)
-
-		_write(mm, bi, Vector3(pos.x, 0.80 * s, pos.y), Vector3(0.46 * s, 0.76 * s, 0.30 * s), yaw)
-		_write(_mm_heads, hi, Vector3(pos.x, 1.34 * s, pos.y), Vector3(0.30 * s, 0.32 * s, 0.30 * s), yaw)
-
-		var arm_l: Vector2 = pos + right * (-0.31 * s) + forward * swing
-		var arm_r: Vector2 = pos + right * (0.31 * s) - forward * swing
-		var leg_l: Vector2 = pos + right * (-0.14 * s) - forward * swing
-		var leg_r: Vector2 = pos + right * (0.14 * s) + forward * swing
-		_write(_mm_limbs, lb, Vector3(arm_l.x, 0.90 * s, arm_l.y), Vector3(0.13 * s, 0.52 * s, 0.13 * s), yaw)
-		_write(_mm_limbs, lb + 1, Vector3(arm_r.x, 0.90 * s, arm_r.y), Vector3(0.13 * s, 0.52 * s, 0.13 * s), yaw)
-		_write(_mm_limbs, lb + 2, Vector3(leg_l.x, 0.29 * s, leg_l.y), Vector3(0.15 * s, 0.56 * s, 0.15 * s), yaw)
-		_write(_mm_limbs, lb + 3, Vector3(leg_r.x, 0.29 * s, leg_r.y), Vector3(0.15 * s, 0.56 * s, 0.15 * s), yaw)
-
-
-func _render_critters() -> void:
-	for idx in range(_critters.size()):
-		var c: Dictionary = _critters[idx]
-		var mm: MultiMesh = _mm_animals if str(c["kind"]) == "animal" else _mm_smalls
-		var base: int = int(c["idx"]) * PARTS_PER_CRITTER
-		# 真实 GLB 动物：隐藏程序化 6 部件，避免穿模
-		if _critter_nodes.has(idx):
-			_sync_real_critter(c, _critter_nodes[idx], idx)
-			for k in range(PARTS_PER_CRITTER):
-				_hide(mm, base + k)
-			continue
-		var s: float = float(c["scale"])
-		var pos: Vector2 = c["pos"]
-		var yaw: float = float(c["yaw"])
-		var forward: Vector2 = Vector2(sin(yaw), cos(yaw))
-		var right: Vector2 = Vector2(cos(yaw), -sin(yaw))
-		var swing: float = sin(_time * 7.0 + float(c["phase"])) * (0.09 * s if bool(c["moving"]) else 0.0)
-
-		_write(mm, base, Vector3(pos.x, 0.52 * s, pos.y), Vector3(0.90 * s, 0.55 * s, 1.30 * s), yaw)
-		var head: Vector2 = pos + forward * (0.82 * s)
-		_write(mm, base + 1, Vector3(head.x, 0.74 * s, head.y), Vector3(0.42 * s, 0.42 * s, 0.42 * s), yaw)
-		var legs: Array[Vector2] = [
-			pos + right * (-0.32 * s) + forward * (0.42 * s + swing),
-			pos + right * (0.32 * s) + forward * (0.42 * s - swing),
-			pos + right * (-0.32 * s) - forward * (0.42 * s - swing),
-			pos + right * (0.32 * s) - forward * (0.42 * s + swing),
-		]
-		for k in range(4):
-			var leg: Vector2 = legs[k]
-			_write(mm, base + 2 + k, Vector3(leg.x, 0.24 * s, leg.y), Vector3(0.16 * s, 0.46 * s, 0.16 * s), yaw)
+func _rand_offset() -> Vector2:
+	var offset: Vector2 = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
+	if offset.length() < 0.001:
+		offset = Vector2.RIGHT
+	return offset.normalized()
 
 
 func _process(delta: float) -> void:
@@ -668,10 +1047,17 @@ func _process(delta: float) -> void:
 
 	for i in range(_humans.size()):
 		var h: Dictionary = _humans[i]
-		if bool(h["active"]):
-			_move_human(h, dt, i)
+		if not bool(h["active"]):
+			continue
+		h["moving"] = false
+		if str(h["role"]) == "keeper":
+			_update_keeper(h, i, dt)
+		else:
+			_update_walker(h, i, dt)
+		# yaw 平滑转向：旧实现每帧直接赋值，人物会瞬间 180° 掉头
+		h["yaw"] = lerp_angle(float(h["yaw"]), float(h["target_yaw"]), minf(1.0, dt * 7.0))
 	_update_flow_spawner(dt)
+	_separate()
 	for c in _critters:
 		_move_critter(c, dt)
-	_render_humans()
-	_render_critters()
+	_sync_all()

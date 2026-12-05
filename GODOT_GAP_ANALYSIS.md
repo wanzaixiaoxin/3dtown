@@ -419,4 +419,52 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 人物贴图为 GLB 自带低分辨率贴图，近景偏糊（受源资产限制）。
 - 夜间亮灯窗、车灯光晕的实机观感仍需夜景截图复核。
 
+---
+
+## 13. 第 25 轮：步行街商铺装扮 + 人物形态/行为/穿模（2026-12-07）
+
+### 13.1 需求
+
+> 步行街的建筑商铺没有任何装扮、标识、招牌；街上的人形态刻板行为僵化，并且穿模
+
+### 13.2 商铺装扮（`pedestrian/pedestrian.gd`）
+
+| 缺陷 | 根因 | 修复 |
+|---|---|---|
+| **50 家店只落地 21 家** | 店铺位用 `Placement.is_free`，被 `road_h_0.0`（reserved）与被按高度拉成 21m 宽的古镇民居挤掉 | 店铺位改用 `is_free_actor`（只避让 occupied）+ 沿 z 微调 `[0, ±1.5, ±2.5]`；`city.gd` 限制古镇民居面宽 ≤12m / 进深 ≤9m → **50/50 全部落地** |
+| **店铺坐在草地上、街心是柏油** | 铺装半宽只有 `STREET_HALF_WIDTH=7m`，且 `PAVING_SURFACE_Y=0.03` 低于柏油路面盒顶面 0.04 | `STREET_PAVING_HALF=14.4`、`PAVING_SURFACE_Y=0.048`、广场 y 改 `PAVING_SURFACE_Y-0.002` |
+| **没有招牌/标识** | 无门头系统 | 每家店：门柱+柱础+雀替+门楣、门帘、**木底板+金边+宋体金字招牌匾额**、业态色斜雨棚+波浪垂边+挑杆+吊杆、两侧红灯笼（夜间自发光）、柜台+台面+货架、**8 业态各自的货物**（酒坛/茶具/布卷/药柜/米袋/青花瓷/线装书/客栈杂物）、竖挂单字幌旗、4 种轮换门口杂物；另加 **6 个外摆摊**（木架+斜布棚+柜台+货物+字号幌+小秤+灯笼） |
+| **招牌文字与业态对不上** | 2 列 × 4 行图集在 3D 材质里寻址会取到相邻业态那一行 | 改为**每种业态一张独立贴图**（`shop_sign_%d.png` / `shop_flag_%d.png`），UV 恒为 `(0,0)-(1,1)`；`tools/gen_sign_atlas.tscn` 一次性落盘，运行时 `load()`（`ViewportTexture` 在 3D 材质里上下翻转且无 mipmap） |
+| **招牌被雨棚遮挡** | 雨棚 y=3.22 与招牌 y=2.98 重叠 | 招牌上移到 3.02（2.69~3.35），雨棚下移到 2.50，门帘 2.06，灯笼 2.02，雨棚与门楣之间加吊杆 |
+| **没有可坐的地方** | — | 新增 6 张街边长椅（`BENCH_X=5.45`、`BENCH_Z=[-87,-61,-14]`），注册 `bench_*` 占位并导出 `benches` 数组供 NPC 使用 |
+
+装扮合并为 **19 个 surface** 的 `ArrayMesh`（solid / gloss / glow + 8 店名 + 8 单字），`verts=163422`。
+
+### 13.3 人物形态 / 行为 / 穿模（`npc/npc.gd` 整体重写）
+
+| 缺陷 | 根因 | 修复 |
+|---|---|---|
+| **一半是盒子拼的人** | `REAL_HUMAN_LIMIT=20`，其余走 MultiMesh 盒子（躯干+头+4 肢） | **48/48 全部用真实 GLB**（`char_male_casual` / `char_female_casual` / `char_male_longsleeve`），删除全部人物 MultiMesh 节点；`visibility_range_end=150m` 自动裁剪远景 |
+| **动画只有 Idle/Walk 两态、播完回 T-pose** | 只按 `moving` 二选一；FBX 转出的片段 `loop_mode=NONE` | 动画映射表 `idle / walk / run / standing / clapping / sitting`；强制 `LOOP_LINEAR`；**只用 `HumanArmature\|*` 真动画**（`Armature\|*` 手臂轨道只有 1 个关键帧，播了还是 T-pose）；`ap.speed_scale` 按实际步速缩放；切换带 0.3s 混合 |
+| **行为僵化（waypoint 直线往返）** | 店主只在门口 ±1m 踱步；访客沿 z 轴来回；行旅/流动走「城门 → (0,0) → 城门」直线 | **行为状态机**：店主（`tend` 站柜 / `hail` 吆喝拍手 / `arrange` 沿柜台整理 / `greet` 转身迎客）；访客（`stroll` 漫步 / `to_shop→browse` 逛店驻足 / `to_chat→chat` 结伴交谈 / `to_bench→sit` 歇脚）；行旅与流动池（城门或街口进出 → 逛店 → 离开 → 重新进场） |
+| **走直线穿楼** | 路线是两点一线 | 全部走**路网**：城门 → 主干道路肩（`ROAD_EDGE=6.6`，外侧车道占 4.3~6.2m）→ 步行街入口；街内一律走 `\|x\| ≤ LANE_HALF(4.2)` 的安全带（避开骑楼柱 6.9 / 花箱长椅 5.45 / 外摆摊 5.65） |
+| **NPC 互相穿模** | 没有任何 NPC-NPC 避让 | `_separate()` 分离力（`SEP_RADIUS=0.64`，锚定/店主/坐者不参与推挤）+ `_advance()` 四向滑移避让 `Placement.is_free_actor` + 卡住 1.2s 自动跳路点 |
+| **瞬间 180° 掉头** | 每帧直接赋值 yaw | `lerp_angle(yaw, target_yaw, dt*7)` 平滑转向 |
+| **坐姿穿进长椅** | 坐姿骨盆 y=0.461、膝 y=0.475、脚 y=0.019（实测），椅面原高 0.485 | 椅面降到 0.365（`box` 中心 0.33）、靠背降到 0.60、椅腿 0.30；节点放在椅心朝街心 `SIT_FORWARD=0.30`（髋在节点后 0.243m、小腿在节点后 0.014m）；`Man_Sitting` 是「坐下→保持 8s」，播到 0.6s 就 `pause()`，避免每 8s 站起来一次 |
+| **街上只有两三个人** | 48 人散在 340m 长的街上 | 引入**热点区**（骑楼样板段 `[-106,-2]`）：开局 85% 落在热点区、65% 概率逛热点区的店、65% 概率往热点区走；流动池从街口（z=±182）进出而不是从城门走 250m |
+
+### 13.4 验收数据（2026-12-07）
+
+- 冻结编号 **31/31 = 100%**；引擎导入零错误；主场景运行零 ERROR/SCRIPT/Parse。
+- `NPC real_humans=48/48`、`real_animals=12/12`；`PEDESTRIAN real_shops=50`、`decor surfaces=19 shops=50 verts=163422`。
+- 基准（1920×929，pixel_scale 0.7，360 帧）：`DC=209`、`fps=60.0`（vsync 上限）、`frame_ms=16.67`、`primitives=678678`、`occupied=1774`、`reserved=872`。
+- 引擎内截图验收：`st_crowd` / `st_crowd2`（街面人群）、`st_people`（两人面对面交谈 + 行人）、`st_keeper`（店主在柜台后吆喝）、`st_browser`（顾客站在柜台前）、`st_sitter` / `st_sitter2`（坐姿：大腿搁椅面、小腿在椅沿外、脚落地）、`st_arcade_night`（夜间灯笼 + 招牌 + 行人）、`st_sign_tele`（招牌文字与业态一致）。
+
+### 13.5 未闭合
+
+- Q3 Developer ID 签名与公证未闭合（当前为 Godot 模板自带签名）。
+- 第一人称 GUI 鼠标捕获仍需实机目视。
+- 人物贴图为 GLB 自带低分辨率贴图，近景偏糊（受源资产限制）。
+- 人物只会「拍手」一种手势，缺少更多样的社交动作（受源资产动画集限制）。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。

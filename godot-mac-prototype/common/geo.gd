@@ -166,6 +166,110 @@ func loft(stations: Array, center: Vector3 = Vector3(0.0, 0.6, 0.0)) -> void:
 		Vector3(float(last[3]), float(last[2]), lz), Vector3(-float(last[3]), float(last[2]), lz), Vector3.BACK)
 
 
+# 旋转体：profile 为 [半径, 高度] 序列（自下而上），绕 Y 轴旋转 seg 段。
+# 侧面法线按相邻截面斜率求，绕序由 quad/tri 自动修正。用于酒坛/瓷瓶/茶壶/碗等。
+func lathe(profile: Array, center: Vector3, seg: int = 12, cap_top: bool = true, cap_bottom: bool = false) -> void:
+	var n: int = profile.size()
+	if n < 2:
+		return
+	for i in range(n - 1):
+		var r0: float = float(profile[i][0])
+		var y0: float = float(profile[i][1])
+		var r1: float = float(profile[i + 1][0])
+		var y1: float = float(profile[i + 1][1])
+		var dr: float = r1 - r0
+		var dy: float = y1 - y0
+		var slope: Vector2 = Vector2(dy, -dr).normalized()  # 截面法线（径向, 竖向）
+		for s in range(seg):
+			var a0: float = TAU * float(s) / float(seg)
+			var a1: float = TAU * float(s + 1) / float(seg)
+			var d0: Vector3 = Vector3(cos(a0), 0.0, sin(a0))
+			var d1: Vector3 = Vector3(cos(a1), 0.0, sin(a1))
+			var am: float = (a0 + a1) * 0.5
+			var nrm: Vector3 = Vector3(cos(am) * slope.x, slope.y, sin(am) * slope.x).normalized()
+			var p0: Vector3 = center + d0 * r0 + Vector3(0.0, y0, 0.0)
+			var p1: Vector3 = center + d1 * r0 + Vector3(0.0, y0, 0.0)
+			var p2: Vector3 = center + d1 * r1 + Vector3(0.0, y1, 0.0)
+			var p3: Vector3 = center + d0 * r1 + Vector3(0.0, y1, 0.0)
+			if r0 < 0.0001:
+				tri(p0, p2, p3, nrm)
+			elif r1 < 0.0001:
+				tri(p0, p1, p2, nrm)
+			else:
+				quad(p0, p1, p2, p3, nrm)
+	if cap_top and float(profile[n - 1][0]) > 0.0001:
+		_disc(center + Vector3(0.0, float(profile[n - 1][1]), 0.0), float(profile[n - 1][0]), seg, Vector3.UP)
+	if cap_bottom and float(profile[0][0]) > 0.0001:
+		_disc(center + Vector3(0.0, float(profile[0][1]), 0.0), float(profile[0][0]), seg, Vector3.DOWN)
+
+
+func _disc(center: Vector3, radius: float, seg: int, n: Vector3) -> void:
+	for s in range(seg):
+		var a0: float = TAU * float(s) / float(seg)
+		var a1: float = TAU * float(s + 1) / float(seg)
+		tri(center,
+			center + Vector3(cos(a0), 0.0, sin(a0)) * radius,
+			center + Vector3(cos(a1), 0.0, sin(a1)) * radius, n)
+
+
+# 竖直圆柱（上下封口）。radius_top / radius_bottom 可不同。
+func cylinder(center: Vector3, radius_bottom: float, radius_top: float, height: float,
+		seg: int = 12, xform: Transform3D = Transform3D.IDENTITY) -> void:
+	var half: float = height * 0.5
+	lathe([[radius_bottom, -half], [radius_top, half]], center, seg, true, true)
+
+
+# 任意朝向的圆柱：axis 为轴向单位向量，center 为中心。
+func rod(center: Vector3, axis: Vector3, radius: float, length: float, seg: int = 8) -> void:
+	var up: Vector3 = axis.normalized()
+	var ref: Vector3 = Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.FORWARD
+	var side: Vector3 = up.cross(ref).normalized()
+	var fwd: Vector3 = side.cross(up).normalized()
+	var half: float = length * 0.5
+	for s in range(seg):
+		var a0: float = TAU * float(s) / float(seg)
+		var a1: float = TAU * float(s + 1) / float(seg)
+		var d0: Vector3 = side * cos(a0) + fwd * sin(a0)
+		var d1: Vector3 = side * cos(a1) + fwd * sin(a1)
+		var am: float = (a0 + a1) * 0.5
+		var nrm: Vector3 = (side * cos(am) + fwd * sin(am)).normalized()
+		quad(center - up * half + d0 * radius, center - up * half + d1 * radius,
+			center + up * half + d1 * radius, center + up * half + d0 * radius, nrm)
+		tri(center + up * half, center + up * half + d0 * radius, center + up * half + d1 * radius, up)
+		tri(center - up * half, center - up * half + d0 * radius, center - up * half + d1 * radius, -up)
+
+
+# 椭球：size 为三轴全尺寸，seg / rings 控制面数。
+func ellipsoid(center: Vector3, size: Vector3, seg: int = 12, rings: int = 8) -> void:
+	var rx: float = size.x * 0.5
+	var ry: float = size.y * 0.5
+	var rz: float = size.z * 0.5
+	for i in range(rings):
+		var t0: float = PI * float(i) / float(rings)
+		var t1: float = PI * float(i + 1) / float(rings)
+		var y0: float = -cos(t0)
+		var y1: float = -cos(t1)
+		var r0: float = sin(t0)
+		var r1: float = sin(t1)
+		for s in range(seg):
+			var a0: float = TAU * float(s) / float(seg)
+			var a1: float = TAU * float(s + 1) / float(seg)
+			var p0: Vector3 = center + Vector3(cos(a0) * r0 * rx, y0 * ry, sin(a0) * r0 * rz)
+			var p1: Vector3 = center + Vector3(cos(a1) * r0 * rx, y0 * ry, sin(a1) * r0 * rz)
+			var p2: Vector3 = center + Vector3(cos(a1) * r1 * rx, y1 * ry, sin(a1) * r1 * rz)
+			var p3: Vector3 = center + Vector3(cos(a0) * r1 * rx, y1 * ry, sin(a0) * r1 * rz)
+			var am: float = (a0 + a1) * 0.5
+			var tm: float = (t0 + t1) * 0.5
+			var nrm: Vector3 = Vector3(cos(am) * sin(tm) / maxf(rx, 0.001),
+				-cos(tm) / maxf(ry, 0.001), sin(am) * sin(tm) / maxf(rz, 0.001)).normalized()
+			if r0 < 0.0001:
+				tri(p0, p2, p3, nrm)
+			elif r1 < 0.0001:
+				tri(p0, p1, p2, nrm)
+			else:
+				quad(p0, p1, p2, p3, nrm)
+
+
 func arrays() -> Array:
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
