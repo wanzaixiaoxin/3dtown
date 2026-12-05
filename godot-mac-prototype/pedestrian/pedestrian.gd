@@ -704,19 +704,8 @@ func _solid_material() -> StandardMaterial3D:
 	mat.metallic = 0.0
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
-	# 门头 solid 混了木/石/布/货物多种部件，不能整片贴一种 albedo 图。
-	# 用中性细颗粒法线 + 粗糙度起伏提供微观质感：只改光照、不改顶点色配色。
-	var n: Texture2D = Assets.texture("plaster_normal.jpg")
-	var r: Texture2D = Assets.texture("plaster_roughness.jpg")
-	if n != null:
-		mat.normal_enabled = true
-		mat.normal_texture = n
-		mat.normal_scale = 0.35
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-		mat.uv1_scale = Vector3(1.6, 1.6, 1.6)
-	if r != null:
-		mat.roughness_texture = r
+	# 门头 solid 混了木/石/布/货物多种部件，顶点色已按部件调好配色。
+	# 不挂整片法线贴图：上一版给木柱/布幔/货物统一蒙灰泥法线，木构件发灰违和。
 	return mat
 
 
@@ -954,17 +943,19 @@ func _build_lanterns() -> void:
 		for t in [0.18, 0.38, 0.62, 0.82]:
 			var p: Vector3 = _lantern_point(z, float(t))
 			p.y -= 0.18
+			# 跨街灯笼：真实古镇是竖长红灯笼，不是黄色气球。
+			# 收窄横向、拉长纵向做灯笼比例；instance color 单独给中国红。
 			txs.append(Transform3D(
-				Basis().scaled(Vector3(0.16, 0.22, 0.16)), p))
-			cols.append(Config.COL_LANTERN)
+				Basis().scaled(Vector3(0.15, 0.24, 0.15)), p))
+			cols.append(C_LANTERN)
 		z += LANTERN_SPACING
 
 	_lantern_mat = StandardMaterial3D.new()
 	_lantern_mat.albedo_color = Color.WHITE
-	_lantern_mat.roughness = 0.45
+	_lantern_mat.roughness = 0.5
 	_lantern_mat.emission_enabled = true
-	_lantern_mat.emission = Config.COL_LANTERN
-	_lantern_mat.emission_energy_multiplier = 0.2
+	_lantern_mat.emission = C_LANTERN
+	_lantern_mat.emission_energy_multiplier = 0.14
 	_lantern_mat.vertex_color_use_as_albedo = true
 	_lantern_mat.vertex_color_is_srgb = true
 	_apply_mm(lanterns, _sphere_mesh(), _lantern_mat, txs, cols)

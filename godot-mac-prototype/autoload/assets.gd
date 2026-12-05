@@ -286,14 +286,30 @@ func sanitize_materials(node: Node) -> void:
 
 # 给 GLB 原有材质补 normal/roughness 贴图，保留原 albedo 配色与多材质分区。
 # 按 (材质 id, set_name) 缓存，避免 40 个人物各自复制材质。
-# 无贴图白模按用途映射到「有真实纹理」的 PBR 贴图集。
-# 注意：beige_wall_001_color.jpg 本身近乎纯色（7KB），不能当墙面质感来源；
-# 古镇民居改挂 brick（灰砖）/ mossy_brick（青砖），商铺挂 wood_plank。
+# 白模严格对齐 web 版 paintUntexturedBuildings：古镇定位是「粉墙黛瓦木门面」，
+# 白模墙用暖米灰泥（plaster）+ 按模型哈希选明快墙色，绝不刷灰砖（灰墙+灰瓦=灰蒙蒙）。
 const ENHANCE_SETS: Dictionary = {
-	"plaster": "brick",
+	"plaster": "plaster",
 	"wood": "wood",
 	"stone": "granite_tile",
 }
+
+# web 版同款 8 色板（明快墙色），按模型名哈希取色，避免整街同色。
+# 古镇偏暖：以米黄/沙棕/暖灰为主，压掉蓝灰/青绿的冷感。
+const WHITE_MODEL_WALL_COLORS: Array[Color] = [
+	Color(0.80, 0.63, 0.45),  # 陶土暖棕
+	Color(0.84, 0.72, 0.50),  # 暖黄
+	Color(0.78, 0.74, 0.66),  # 沙棕
+	Color(0.70, 0.68, 0.62),  # 暖灰
+	Color(0.82, 0.70, 0.56),  # 红棕
+	Color(0.86, 0.80, 0.68),  # 米白
+]
+
+func _hash_color(p_key: String) -> Color:
+	var h: int = 0
+	for i in range(p_key.length()):
+		h = (h * 31 + p_key.unicode_at(i)) & 0x7FFFFFFF
+	return WHITE_MODEL_WALL_COLORS[h % WHITE_MODEL_WALL_COLORS.size()]
 
 func enhance_model(node: Node, set_name: String) -> void:
 	if not PBR_SETS.has(set_name) and not ENHANCE_SETS.has(set_name):
@@ -302,10 +318,11 @@ func enhance_model(node: Node, set_name: String) -> void:
 	var s: Dictionary = PBR_SETS.get(tex_set, {})
 	var normal_tex: Texture2D = texture(str(s.get("normal", "")))
 	var rough_tex: Texture2D = texture(str(s.get("rough", "")))
-	_enhance_walk(node, normal_tex, rough_tex, set_name, tex_set)
+	var wall_col: Color = _hash_color(node.name)
+	_enhance_walk(node, normal_tex, rough_tex, set_name, tex_set, wall_col)
 
 func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
-		set_name: String, tex_set: String) -> void:
+		set_name: String, tex_set: String, wall_col: Color) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
 		var mesh: Mesh = mi.mesh
@@ -314,49 +331,46 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
 				var src: Material = mesh.surface_get_material(i)
 				if not (src is StandardMaterial3D):
 					continue
-				# 自带贴图的材质一律不动：人物/动物/带贴图建筑必须保留原配色，
-				# 旧实现无条件覆盖 albedo，把角色刷成米色墙面。
+				# 自带贴图的材质一律不动：人物/动物/带贴图建筑必须保留原配色。
 				if (src as StandardMaterial3D).albedo_texture != null:
 					continue
-				var ck: String = "%d_%s" % [src.get_instance_id(), tex_set]
+				var ck: String = "%d_%s_%s" % [src.get_instance_id(), tex_set, str(wall_col)]
 				var enhanced: Material = null
 				if _enhanced_cache.has(ck):
 					enhanced = _enhanced_cache[ck] as Material
 				else:
 					var sm: StandardMaterial3D = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
-					# 无贴图材质强制不透明：alpha=0 + ALPHA_SCISSOR 会让模型整体消失
 					sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 					var s2: Dictionary = PBR_SETS.get(tex_set, {})
 					var color_tex: Texture2D = texture(str(s2.get("color", "")))
 					if color_tex != null:
 						sm.albedo_texture = color_tex
-						# 保留一点原色作 tint，避免所有房子完全同色；白模 0.9063 灰白 -> 接近白
-						var c: Color = (src as StandardMaterial3D).albedo_color
-						# 灰砖贴图本身偏冷；叠暖色 tint 转成古镇暖灰砖，避免整片蓝灰发脏
-						var warm: Color = Color(1.0, 0.95, 0.87, 1.0) if tex_set == "brick" else Color.WHITE
-						sm.albedo_color = Color(
-							clampf(c.r * 1.08 * warm.r, 0.72, 1.0),
-							clampf(c.g * 1.08 * warm.g, 0.72, 1.0),
-							clampf(c.b * 1.08 * warm.b, 0.72, 1.0), 1.0)
+						# 白模墙：暖米灰泥贴图 × 明快墙色（web 版口径），不再叠灰砖。
+						# 木构件：木纹贴图 × 浅木色，保留木香不刷墙色。
+						if tex_set == "plaster":
+							sm.albedo_color = wall_col
+						elif tex_set == "wood":
+							sm.albedo_color = Color(0.86, 0.80, 0.70, 1.0)
+						else:
+							sm.albedo_color = Color.WHITE
 					if normal_tex != null:
 						sm.normal_enabled = true
 						sm.normal_texture = normal_tex
-						sm.normal_scale = 0.85
+						sm.normal_scale = 0.45
 					if rough_tex != null:
 						sm.roughness_texture = rough_tex
-					sm.roughness = 0.86
+					sm.roughness = 0.88
 					sm.metallic = 0.0
-					# 关键：GLB 自带 UV 是展开图集，直接采样会把纹理压成纯色。
-					# 世界坐标三平面投影让砖/木纹按米制密度铺开，与模型 UV 无关。
+					# GLB 自带 UV 是展开图集，直接采样压成纯色 → 世界三平面按米制铺开。
 					sm.uv1_triplanar = true
 					sm.uv1_world_triplanar = true
-					var tile: float = 0.42 if tex_set == "brick" else 0.38
+					var tile: float = 0.34 if tex_set == "plaster" else 0.38
 					sm.uv1_scale = Vector3(tile, tile, tile)
 					_enhanced_cache[ck] = sm
 					enhanced = sm
 				mi.set_surface_override_material(i, enhanced)
 	for child in node.get_children():
-		_enhance_walk(child, normal_tex, rough_tex, set_name, tex_set)
+		_enhance_walk(child, normal_tex, rough_tex, set_name, tex_set, wall_col)
 
 func stats() -> Dictionary:
 	return {

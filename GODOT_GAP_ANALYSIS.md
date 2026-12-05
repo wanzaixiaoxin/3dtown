@@ -559,4 +559,31 @@ func find_nearest_free(pos: Vector3, radius: float, max_try: int = 8) -> Vector3
 - 砖墙为统一贴图 + 顶点色 tint 变化，没有按建筑年代/用途区分砖型（青砖/红砖/夯土）。
 - 门头 solid 用中性法线而非分部件贴图，近景微观质感仍弱于真实 PBR 模型。
 
+## 第 17 章：材质回滚——从「灰砖城」回到「粉墙黛瓦」（2026-12-05）
+
+### 问题
+第 16 章的「修复」实际改坏了：用户反馈「更怪、质感更差、违和、灰蒙蒙」。
+
+### 根因（对照用户认可的 web 版 `assets.js:paintUntexturedBuildings`）
+1. **全刷灰砖**：第 16 章把 `ENHANCE_SETS.plaster→brick`、city 程序化墙 `plaster→brick`、街面房也改 brick。灰砖墙 + 灰瓦 = 整街灰蒙蒙，与「古镇风情现代化都市」定位背道而驰。
+2. **抹掉色彩层次**：统一暖色 tint 覆盖了 web 版「按模型名哈希选 8 色明快墙色」的逻辑，整街同色板。
+3. **门头蒙灰**：给门头 solid（木/石/布/货物混合部件）整片挂灰泥法线三平面，木柱发灰违和。
+4. **黄气球灯笼**：跨街灯笼用橙黄 emission（COL_LANTERN），近 imaging 像一串黄气球。
+
+### 修复
+- `assets.gd`：白模墙回滚 `plaster→plaster`（暖米灰泥，plaster_color.jpg 本身有污渍纹理），按模型名哈希从 6 色暖色板取墙色（web 版同口径），法线强度 0.85→0.45；木构件挂木纹 × 浅木色。
+- `city.gd`：程序化墙与街面房 `brick→plaster`（0.45 密度），恢复粉墙。
+- `pedestrian.gd`：门头 solid 移除灰泥法线贴图，回到干净顶点色。
+- 跨街灯笼改中国红（C_LANTERN）+ 竖长比例 + 降低 emission，不再是黄气球。
+
+### 验收
+- 视觉：墙面回到暖米白粉墙，木柱恢复暖木色，雨棚紫/橙/绿分区清晰，灰蒙蒙消失。
+- 冻结 35/35=100%、自检 0 错误、基准 72fps/DC=211、导出 367MB 180 帧零错误。
+- 探针 `tools/probe_houses.gd` 新增：确认 qhouse/shop 是单 surface 白模（albedo 0.9063、朝上法线 0.19），无法按墙/顶分离，故整体刷明快墙色与 web 版一致。
+
+### 经验教训
+- **不要为了「有纹理」把所有墙面刷成砖**——真实感的来源首先是「材质与建筑类型匹配」（粉墙配黛瓦、木构配木纹），其次才是纹理细节。
+- web 版是效果权威标准，改动前先读 `assets.js` / `materials.js` 的既有口径，不要用通用 PBR 思路覆盖。
+- 混合部件的合并网格（门头 solid）不要整片挂法线贴图，会统一蒙灰破坏部件配色。
+
 银橙AI出品，官网 https://yinchengai.cn/，反馈邮箱：yincheng@yinchengai.cn，微信公众号：银橙AI。
