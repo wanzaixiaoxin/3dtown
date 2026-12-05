@@ -385,8 +385,7 @@ func _new_mm(mesh: Mesh, count: int) -> MultiMesh:
 	mm.instance_count = count
 	return mm
 
-# 使用网页版同款叶片贴图与 2.9×2.4 比例；Mac 上用两向正交 quad
-# 替代三向 60° 卡片，减少透明过绘以保持 2560×1440 的 60fps 目标。
+# 使用网页版同款叶片贴图；卡片尺寸由调用方传入（当前 3.2×2.7）。
 # UV 下=1 上=0，叶贴图与 Canvas 导出图方向一致。
 func _crossed_card_mesh(w: float, h: float) -> ArrayMesh:
 	var verts: PackedVector3Array = PackedVector3Array()

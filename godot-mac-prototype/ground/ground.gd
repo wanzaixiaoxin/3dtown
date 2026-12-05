@@ -146,13 +146,12 @@ func _wall_boxes(half: float) -> Array[Transform3D]:
 			))
 	return boxes
 
-func _mat(color: Color, roughness: float, set_name: String = "", tiling: float = 1.0) -> StandardMaterial3D:
+func _mat(color: Color, roughness: float, set_name: String = "") -> StandardMaterial3D:
 	var mat: StandardMaterial3D
 	if set_name != "":
 		mat = Assets.pbr_material(set_name, color, roughness).duplicate() as StandardMaterial3D
-		# UV 已在网格里按世界坐标生成（米 / tile），这里不再缩放；
+		# 不再设 uv1_scale：UV 已在网格里按世界坐标生成（米 / tile），
 		# 旧实现靠 uv1_scale 放大 PlaneMesh 的 0..1 UV，长宽比悬殊时会被拉成条纹。
-		mat.uv1_scale = Vector3(tiling, tiling, tiling)
 	else:
 		mat = StandardMaterial3D.new()
 		mat.albedo_color = color
