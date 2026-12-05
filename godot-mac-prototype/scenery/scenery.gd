@@ -3,6 +3,7 @@
 extends Node3D
 
 @onready var water: MultiMeshInstance3D = $Water
+@onready var pond_bed: MultiMeshInstance3D = $PondBed
 @onready var cylinders: MultiMeshInstance3D = $Cylinders
 @onready var roofs: MultiMeshInstance3D = $Roofs
 @onready var boxes: MultiMeshInstance3D = $Boxes
@@ -29,12 +30,8 @@ const REAL_PROPS: Array = [
 	["medieval_house.glb",  11.0,   40.0,  50.0],
 ]
 
-const POND_X: float = -16.0
-const POND_Z: float = 16.0
-const POND_R: float = 8.5
-const PAVILION_X: float = -16.0
-const PAVILION_Z: float = 4.0
 const LOTUS_COUNT: int = 16
+# 池塘 / 六角亭坐标统一走 Config.POND_* / Config.PAVILION_*（NPC 与动物也要按它避让）
 
 const TREE_COLORS: Array[Color] = [
 	Color(0.18, 0.32, 0.20, 1.0), # 青绿
@@ -61,11 +58,12 @@ func _ready() -> void:
 	rng.seed = Config.CITY_SEED + 7
 	# 先占位水域/亭子，再生成树，避免树挪进池塘或亭子
 	Placement.register("pond",
-		AABB(Vector3(POND_X - POND_R, Config.GROUND_Y, POND_Z - POND_R),
-			Vector3(POND_R * 2.0, 0.5, POND_R * 2.0)), true)
+		AABB(Vector3(Config.POND_X - Config.POND_R, Config.GROUND_Y, Config.POND_Z - Config.POND_R),
+			Vector3(Config.POND_R * 2.0, 0.5, Config.POND_R * 2.0)), true)
 	Placement.register("pavilion",
-		AABB(Vector3(PAVILION_X - 5.2, Config.GROUND_Y, PAVILION_Z - 5.2),
-			Vector3(10.4, 10.0, 10.4)), true)
+		AABB(Vector3(Config.PAVILION_X - Config.PAVILION_HALF, Config.GROUND_Y,
+			Config.PAVILION_Z - Config.PAVILION_HALF),
+			Vector3(Config.PAVILION_HALF * 2.0, 10.0, Config.PAVILION_HALF * 2.0)), true)
 	_generate_tree_sites(rng)
 	_water_mat = _make_water_mat()
 	_build_water()
@@ -178,17 +176,27 @@ func _try_tree(rng: RandomNumberGenerator, x: float, z: float) -> void:
 		Placement.box_at(spot + Vector3(0.0, h * 0.5, 0.0), size))
 
 # ---------------------------------------------------------------------------
-# 水面：圆形 COL_WATER + 夜间自发光微光（1 DC）
+# 水面：半透明圆盘（能看见水下的锦鲤/金鱼）+ 池底卵石盘 + 夜间自发光微光
 # ---------------------------------------------------------------------------
 func _build_water() -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
 	txs.append(Transform3D(
-		Basis().scaled(Vector3(POND_R, 0.04, POND_R)),
-		Vector3(POND_X, Config.WATER_SURFACE_Y, POND_Z),
+		Basis().scaled(Vector3(Config.POND_R, 0.02, Config.POND_R)),
+		Vector3(Config.POND_X, Config.WATER_SURFACE_Y, Config.POND_Z),
 	))
 	cols.append(Config.COL_WATER)
 	_apply_mm(water, _cylinder_mesh(48, 1.0, 1.0), _water_mat, txs, cols)
+	# 池底：盖住草地，卵石贴图压暗成深水色；鱼在池底与水面之间游
+	if pond_bed != null:
+		var btx: Array[Transform3D] = []
+		var bcols: Array[Color] = []
+		btx.append(Transform3D(
+			Basis().scaled(Vector3(Config.POND_R + 0.1, 0.02, Config.POND_R + 0.1)),
+			Vector3(Config.POND_X, Config.POND_BED_Y, Config.POND_Z),
+		))
+		bcols.append(Color(0.30, 0.36, 0.34, 1.0))
+		_apply_mm(pond_bed, _cylinder_mesh(48, 1.0, 1.0), _mat(0.9, 0.0, "pebbles", 2.0), btx, bcols)
 
 # ---------------------------------------------------------------------------
 # 直圆柱：树干 + 六角亭台基/柱/鼓座 + 荷叶（1 DC）
@@ -197,8 +205,8 @@ func _build_cylinders(rng: RandomNumberGenerator) -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
 	# 树干已由 _build_trees_card 的树皮 MultiMesh 承担，这里只留亭台与荷叶
-	var px: float = PAVILION_X
-	var pz: float = PAVILION_Z
+	var px: float = Config.PAVILION_X
+	var pz: float = Config.PAVILION_Z
 	txs.append(Transform3D(Basis().scaled(Vector3(3.8, 0.5, 3.8)), Vector3(px, 0.25, pz)))
 	cols.append(Config.COL_STONE)
 	for i in range(6):
@@ -214,10 +222,10 @@ func _build_cylinders(rng: RandomNumberGenerator) -> void:
 	# 荷叶：绿色扁圆柱
 	for _i in range(LOTUS_COUNT):
 		var a: float = rng.randf() * TAU
-		var r: float = sqrt(rng.randf()) * (POND_R - 1.3)
+		var r: float = sqrt(rng.randf()) * (Config.POND_R - 1.3)
 		txs.append(Transform3D(
 			Basis().scaled(Vector3(0.42, 0.025, 0.42)),
-			Vector3(POND_X + cos(a) * r, Config.WATER_SURFACE_Y + 0.03, POND_Z + sin(a) * r),
+			Vector3(Config.POND_X + cos(a) * r, Config.WATER_SURFACE_Y + 0.03, Config.POND_Z + sin(a) * r),
 		))
 		cols.append(Color(0.20, 0.44, 0.24, 1.0))
 
@@ -229,8 +237,8 @@ func _build_cylinders(rng: RandomNumberGenerator) -> void:
 func _build_roofs() -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
-	var px: float = PAVILION_X
-	var pz: float = PAVILION_Z
+	var px: float = Config.PAVILION_X
+	var pz: float = Config.PAVILION_Z
 	# 下层锥顶
 	txs.append(Transform3D(
 		Basis(Vector3.UP, PI / 6.0) * Basis.from_scale(Vector3(4.1, 3.2, 4.1)),
@@ -252,21 +260,23 @@ func _build_roofs() -> void:
 func _build_boxes(_rng: RandomNumberGenerator) -> void:
 	var txs: Array[Transform3D] = []
 	var cols: Array[Color] = []
-	# 池塘石圈：28 段切向盒
+	# 池塘石圈：28 段切向盒。
+	# Basis(UP, θ) 把盒子的 X 轴转到 (cos θ, 0, -sin θ)，要让长边沿切线 (-sin a, 0, cos a)，
+	# 必须取 θ = π/2 - a；写成 a + π/2 时只有 a=0/π 才对，其余段全部歪成放射状。
 	var seg: int = 28
-	var radius: float = POND_R + 0.25
+	var radius: float = Config.POND_R + 0.25
 	var seg_len: float = TAU * radius / float(seg) * 1.06
 	for i in range(seg):
 		var a: float = TAU * float(i) / float(seg)
-		var basis: Basis = Basis(Vector3.UP, a + PI * 0.5) * Basis.from_scale(
-			Vector3(seg_len, 0.42, 0.55))
+		var basis: Basis = Basis(Vector3.UP, PI * 0.5 - a) * Basis.from_scale(
+			Vector3(seg_len, 0.56, 0.55))
 		txs.append(Transform3D(basis, Vector3(
-			POND_X + cos(a) * radius, 0.24, POND_Z + sin(a) * radius)))
+			Config.POND_X + cos(a) * radius, 0.30, Config.POND_Z + sin(a) * radius)))
 		cols.append(Config.COL_STONE)
 
 	# 六角亭：顶梁 + 上下横栏 + 立杆
-	var px: float = PAVILION_X
-	var pz: float = PAVILION_Z
+	var px: float = Config.PAVILION_X
+	var pz: float = Config.PAVILION_Z
 	for i in range(6):
 		var a0: float = TAU * float(i) / 6.0
 		var a1: float = TAU * float(i + 1) / 6.0
@@ -326,11 +336,11 @@ func _build_foliage(rng: RandomNumberGenerator) -> void:
 	# 池塘边灌木 / 花坛：彩色小球
 	for i in range(36):
 		var a: float = rng.randf() * TAU
-		var r: float = POND_R + rng.randf_range(1.0, 4.0)
+		var r: float = Config.POND_R + rng.randf_range(1.0, 4.0)
 		var s: float = rng.randf_range(0.3, 0.6)
 		txs.append(Transform3D(
 			Basis().scaled(Vector3(s, s * 0.8, s)),
-			Vector3(POND_X + cos(a) * r, s * 0.8, POND_Z + sin(a) * r)))
+			Vector3(Config.POND_X + cos(a) * r, s * 0.8, Config.POND_Z + sin(a) * r)))
 		cols.append(FLOWER_COLORS[i % FLOWER_COLORS.size()])
 
 	# 亭周花坛
@@ -339,22 +349,22 @@ func _build_foliage(rng: RandomNumberGenerator) -> void:
 		var s: float = rng.randf_range(0.28, 0.5)
 		txs.append(Transform3D(
 			Basis().scaled(Vector3(s, s, s)),
-			Vector3(PAVILION_X + cos(a) * 4.6, s, PAVILION_Z + sin(a) * 4.6)))
+			Vector3(Config.PAVILION_X + cos(a) * 4.6, s, Config.PAVILION_Z + sin(a) * 4.6)))
 		cols.append(FLOWER_COLORS[(i + 2) % FLOWER_COLORS.size()])
 
 	# 荷花朵
 	for _i in range(6):
 		var a: float = rng.randf() * TAU
-		var r: float = rng.randf() * (POND_R - 2.0)
+		var r: float = rng.randf() * (Config.POND_R - 2.0)
 		txs.append(Transform3D(
 			Basis().scaled(Vector3(0.22, 0.18, 0.22)),
-			Vector3(POND_X + cos(a) * r, 0.3, POND_Z + sin(a) * r)))
+			Vector3(Config.POND_X + cos(a) * r, Config.WATER_SURFACE_Y + 0.12, Config.POND_Z + sin(a) * r)))
 		cols.append(Color(0.96, 0.78, 0.82, 1.0))
 
 	# 亭顶宝顶
 	txs.append(Transform3D(
 		Basis().scaled(Vector3(0.24, 0.24, 0.24)),
-		Vector3(PAVILION_X, 9.95, PAVILION_Z)))
+		Vector3(Config.PAVILION_X, 9.95, Config.PAVILION_Z)))
 	cols.append(Color(0.85, 0.72, 0.40, 1.0))
 
 	_apply_mm(foliage, _sphere_mesh(8, 5), _mat(0.92, 0.02), txs, cols)
@@ -530,11 +540,11 @@ func _build_boats() -> void:
 	for i in range(2):
 		var bx: float = -19.0 if i == 0 else -11.5
 		var bz: float = 18.0 if i == 0 else 13.5
-		_add_box(txs, cols, Vector3(1.0, 0.36, 2.6), Vector3(bx, 0.32, bz),
+		_add_box(txs, cols, Vector3(1.0, 0.36, 2.6), Vector3(bx, 0.44, bz),
 			Color(0.29, 0.21, 0.14, 1.0))
-		_add_box(txs, cols, Vector3(0.82, 0.5, 1.2), Vector3(bx, 0.75, bz - 0.15),
+		_add_box(txs, cols, Vector3(0.82, 0.5, 1.2), Vector3(bx, 0.87, bz - 0.15),
 			Color(0.17, 0.16, 0.15, 1.0))
-		_add_box(txs, cols, Vector3(0.07, 0.07, 1.6), Vector3(bx + 0.82, 0.6, bz + 0.5),
+		_add_box(txs, cols, Vector3(0.07, 0.07, 1.6), Vector3(bx + 0.82, 0.72, bz + 0.5),
 			Color(0.42, 0.29, 0.19, 1.0))
 	_apply_mm(boats, _box_mesh(), _mat(0.86, 0.02, "wood", 2.0), txs, cols)
 	_boat_base = txs.duplicate()
@@ -608,9 +618,11 @@ func _mat(roughness: float, metallic: float, set_name: String = "", tiling: floa
 
 func _make_water_mat() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color.WHITE
-	mat.roughness = 0.28
-	mat.metallic = 0.12
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.58)
+	# 半透明：鱼在水面之下，必须能透出来看；先画鱼（不透明）再画水面（透明）
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.16
+	mat.metallic = 0.10
 	mat.emission_enabled = true
 	mat.emission = Config.COL_WATER
 	mat.emission_energy_multiplier = 0.0

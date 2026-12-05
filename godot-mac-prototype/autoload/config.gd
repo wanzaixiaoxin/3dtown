@@ -31,7 +31,24 @@ const ROAD_SURFACE_Y: float = 0.02
 # 步行街铺装必须高于柏油路面（路面盒顶面 = ROAD_SURFACE_Y + 0.02 = 0.04），
 # 否则 x=0 那条 14m 宽的柏油会把石板整片盖住。
 const PAVING_SURFACE_Y: float = 0.048
-const WATER_SURFACE_Y: float = 0.035
+# 水面必须低于池塘石圈顶面（石圈盒 y 0.03~0.45），又要给鱼留出水体厚度：
+# 旧值 0.035 贴着地面，鱼只能「放在水面上」，看着像浮在草地上。
+const WATER_SURFACE_Y: float = 0.42
+# 池底必须高于步行街铺装（0.048）与柏油路面（0.04）：池塘东侧压在步行街铺装上，
+# 池底低于铺装时，池子右半边会直接透出石板路。
+const POND_BED_Y: float = 0.07
+
+# 池塘 / 六角亭：NPC 与动物都要按它避让（Placement 里是方形 reserved 框，
+# 圆形判定另算，避免把池子四个角也禁掉）
+const POND_X: float = -16.0
+const POND_Z: float = 16.0
+const POND_R: float = 8.5
+const PAVILION_X: float = -16.0
+const PAVILION_Z: float = 4.0
+const PAVILION_HALF: float = 5.2
+# 鱼群规模（锦鲤 / 金鱼）
+const POND_KOI_COUNT: int = 22
+const POND_GOLDFISH_COUNT: int = 18
 
 const CITY_SEED: int = 20261129
 const CITY_HALF: float = 260.0
@@ -267,6 +284,7 @@ const NPC_FLOW_POOL: int = 22
 const NPC_FLOW_INITIAL: int = 14
 const NPC_ANIMAL_COUNT: int = 8
 const NPC_SMALL_COUNT: int = 4
+const NPC_BIRD_COUNT: int = 4
 const NPC_SPEED: float = 1.25
 const NPC_NIGHT_SPEED_SCALE: float = 0.6
 

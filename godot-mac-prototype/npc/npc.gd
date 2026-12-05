@@ -14,7 +14,25 @@ const ANIMAL_MODEL_POOL: Array[String] = [
 	"Cow.glb", "Sheep.glb", "Pig.glb", "Horse.glb", "Pug.glb",
 	"animal_fox.glb", "animal_bird.glb",
 ]
-const ANIMAL_TARGET_H: Array[float] = [1.50, 1.10, 1.00, 1.80, 0.45, 0.60, 0.35]
+const ANIMAL_TARGET_H: Array[float] = [1.50, 1.10, 1.00, 1.80, 0.45, 0.60, 0.48]
+
+# 每种模型的步态片段后缀 + 实测自然速度（模型单位/秒）。
+# 数值来自 tools 探针：播放片段时蹄/爪在着地期相对身体的后退速度，
+# 也就是这个片段被设计成的前进速度。移动速度由它反推，步态与速度永远一致。
+# 旧实现 speed 写死 0.45~0.63 m/s、动画恒定 1.0 倍速，且 fox/bird 的 Walk 片段
+# 根本没有关键帧（播了也是静止姿态）→ 牛在滑步、狐狸和鸟原地不动。
+const ANIMAL_GAIT: Dictionary = {
+	"Cow.glb":   {"walk": "Walk", "walk_v": 2.674, "run": "Run", "run_v": 5.765, "idle": "Idle"},
+	"Sheep.glb": {"walk": "Walk", "walk_v": 2.674, "run": "Run", "run_v": 5.765, "idle": "Idle"},
+	"Pig.glb":   {"walk": "Walk", "walk_v": 2.702, "run": "Run", "run_v": 6.002, "idle": "Idle"},
+	"Horse.glb": {"walk": "WalkSlow", "walk_v": 2.335, "run": "Run", "run_v": 5.888, "idle": "Idle"},
+	"Pug.glb":   {"walk": "Walk", "walk_v": 2.674, "run": "Run", "run_v": 5.765, "idle": "Idle"},
+	# fox/bird 的 Walk/Idle 全是单关键帧（静止），只有 ArmatureAction* 有真动作
+	"animal_fox.glb": {"walk": "ArmatureAction_001", "walk_v": 1.482,
+		"run": "ArmatureAction_001", "run_v": 1.482, "idle": "ArmatureAction"},
+}
+# 鸟唯一的动作是扇翅（ArmatureAction），所以它飞而不是在地上走
+const BIRD_FLAP: String = "ArmatureAction"
 
 const MAX_DELTA: float = 0.05
 const PARTS_PER_CRITTER: int = 6
@@ -46,17 +64,25 @@ const GATES = [
 	Vector2(258.5, 0.0), Vector2(-258.5, 0.0),
 ]
 
-# 农场动物 / 小型兽的常驻区域
+# 农场动物 / 小型兽的常驻区域：都落在中心区的大块空地上（旧值 (-18,18) 就在池塘里，
+# (-22,10) 也在池边，动物直接在池子里走）
 const ANIMAL_HOMES = [
-	Vector2(20.0, -20.0), Vector2(-20.0, -20.0),
-	Vector2(14.0, -22.0), Vector2(-14.0, -22.0),
-	Vector2(22.0, 8.0), Vector2(-22.0, 10.0),
-	Vector2(18.0, 20.0), Vector2(-18.0, 18.0),
+	Vector2(-46.0, 25.0), Vector2(-66.0, 26.0),
+	Vector2(46.0, 25.0), Vector2(66.0, 26.0),
+	Vector2(-40.0, 78.0), Vector2(40.0, 78.0),
+	Vector2(-70.0, 80.0), Vector2(70.0, 80.0),
 ]
 const SMALL_HOMES = [
-	Vector2(6.0, 10.0), Vector2(-10.0, 6.0),
-	Vector2(24.0, -6.0), Vector2(-24.0, -10.0),
+	Vector2(-24.0, 26.0), Vector2(24.0, 26.0),
+	Vector2(-40.0, -82.0), Vector2(40.0, -82.0),
 ]
+# 鸟的盘旋中心（池塘上空）与半径
+const BIRD_ORBIT: Vector2 = Vector2(-12.0, 20.0)
+const BIRD_ALT: float = 13.0
+# 动物转向速率（弧度/秒）：走的是朝向而不是「直接朝目标平移」，转弯时步态才对得上
+const CRITTER_TURN: float = 2.4
+const CRITTER_BODY: Vector3 = Vector3(0.9, 0.8, 1.3)
+const CRITTER_SEP: float = 1.3
 
 var _humans: Array[Dictionary] = []
 var _critters: Array[Dictionary] = []
@@ -136,7 +162,9 @@ func _build_real_npcs() -> void:
 		var c: Dictionary = _critters[idx]
 		var pick: int
 		if str(c["kind"]) == "small":
-			pick = 4 + (idx % 3)
+			pick = 4 + (idx % 2)
+		elif str(c["kind"]) == "bird":
+			pick = 6
 		else:
 			pick = idx % 4
 		var afile: String = ANIMAL_MODEL_POOL[pick]
@@ -151,8 +179,21 @@ func _build_real_npcs() -> void:
 		var aoff: float = Assets.native_min_y(afile) * ascale
 		var aap: AnimationPlayer = anode.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		_set_visible_range(anode, VISIBLE_RANGE)
-		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap, "scale": ascale}
-		_play_cached_anim(aap, false)
+		# 占地按模型实测尺寸算：牛身长 2.7m，旧的 0.9×1.3 固定框让它半个身子插进墙里
+		var amb: AABB = Assets.measure(afile)
+		var side: float = maxf(maxf(amb.size.x, amb.size.z) * ascale, 0.6) * 0.9
+		c["body"] = Vector3(side, 0.8, side)
+		# 步态自然速度换算到世界尺寸：模型单位/秒 × 实例缩放
+		if str(c["kind"]) == "bird":
+			c["nat_walk"] = 5.0
+			c["nat_run"] = 5.0
+		else:
+			var gait: Dictionary = ANIMAL_GAIT.get(afile, {})
+			c["nat_walk"] = float(gait.get("walk_v", 2.0)) * ascale
+			c["nat_run"] = float(gait.get("run_v", 4.0)) * ascale
+		_critter_nodes[idx] = {"node": anode, "file": afile, "offset": aoff, "anim": aap,
+			"scale": ascale, "gait": ANIMAL_GAIT.get(afile, {})}
+		_play_critter_anim(c, _critter_nodes[idx])
 	print("NPC real_humans=", _human_nodes.size(), "/", _humans.size(),
 		" real_animals=", _critter_nodes.size(), "/", _critters.size())
 
@@ -243,74 +284,53 @@ func _play_human_anim(h: Dictionary, info: Dictionary) -> void:
 
 
 # ---------------------------------------------------------------------------
-# 动物动画：bird / fox 的片段只有 1~2 条骨骼轨道有多关键帧，过不了「真动画」判定，
-# 退而求其次用任意可用片段。
+# 动物动画：按「实测自然速度」反推播放速率，步态与移动速度永远一致。
+# 片段自然速度 v_nat（模型单位/秒）× 实例缩放 = 世界自然速度；
+# 播放速率 = 实际速度 / 世界自然速度，所以既不会滑步也不会原地踏步。
 # ---------------------------------------------------------------------------
-func _clip_is_real(an: Animation) -> bool:
-	if an == null:
-		return false
-	var moving: int = 0
-	for t in range(an.get_track_count()):
-		if an.track_get_type(t) == Animation.TYPE_ROTATION_3D and an.track_get_key_count(t) >= 2:
-			moving += 1
-			if moving >= 3:
-				return true
-	return false
+func _find_clip(ap: AnimationPlayer, suffix: String) -> String:
+	for a in ap.get_animation_list():
+		if a.ends_with("|" + suffix):
+			return a
+	return ""
 
 
-func _armature_name(ap: AnimationPlayer) -> String:
-	var root: Node = ap.get_node_or_null(ap.root_node)
-	if root == null:
-		return ""
-	var sk: Skeleton3D = root.find_child("Skeleton3D", true, false) as Skeleton3D
-	if sk == null or sk.get_parent() == null:
-		return ""
-	return str(sk.get_parent().name)
-
-
-func _play_cached_anim(ap: AnimationPlayer, moving: bool) -> void:
+func _play_critter_anim(c: Dictionary, info: Dictionary) -> void:
+	var ap: AnimationPlayer = info.get("anim") as AnimationPlayer
 	if ap == null:
 		return
 	var key: int = ap.get_instance_id()
-	if not _anim_cache.has(key):
-		var valid: Array[String] = []
-		var fallback: Array[String] = []
-		for a in ap.get_animation_list():
-			var low: String = a.to_lower()
-			if low.contains("death") or low.contains("armatureaction") or low.contains("plane"):
-				continue
-			fallback.append(a)
-			if not _clip_is_real(ap.get_animation(a)):
-				continue
-			valid.append(a)
-		if valid.is_empty():
-			valid = fallback
-		var arm: String = _armature_name(ap)
-		var idle: String = ""
-		var walk: String = ""
-		for pass_index in range(2):
-			for a in valid:
-				var low2: String = a.to_lower()
-				if pass_index == 0 and (arm == "" or not a.begins_with(arm + "|")):
-					continue
-				if idle == "" and low2.contains("idle"):
-					idle = a
-				if walk == "" and low2.contains("walk"):
-					walk = a
-			if idle != "":
-				break
-		if idle == "" and not valid.is_empty():
-			idle = valid[0]
-		_anim_cache[key] = {"idle": idle, "walk": walk}
-	var entry: Dictionary = _anim_cache[key]
-	var target: String = str(entry["walk"]) if (moving and str(entry["walk"]) != "") else str(entry["idle"])
-	if target == "":
+	var is_bird: bool = str(c["kind"]) == "bird"
+	var clip_key: String = "idle"
+	var ref_v: float = 1.0
+	var v: float = float(c["cur_speed"])
+	var gait: Dictionary = info.get("gait", {}) as Dictionary
+	if is_bird:
+		clip_key = "flap"
+		ref_v = float(c["nat_walk"])
+	elif v > 0.06:
+		if float(c["trot_t"]) > 0.0 and v > float(c["nat_walk"]) * 1.15:
+			clip_key = "run"
+			ref_v = float(c["nat_run"])
+		else:
+			clip_key = "walk"
+			ref_v = float(c["nat_walk"])
+	# 每个 AnimationPlayer 要按「片段用途」分别缓存：旧实现一个实例只存一条，
+	# 站着播过 Idle 之后永远切不回 Walk。
+	var cache_key: String = "%d_%s" % [key, clip_key]
+	if not _anim_cache.has(cache_key):
+		var suffix: String = BIRD_FLAP if is_bird else str(gait.get(clip_key, "Idle"))
+		_anim_cache[cache_key] = _find_clip(ap, suffix)
+	var clip: String = str(_anim_cache[cache_key])
+	if clip == "":
 		return
-	var an: Animation = ap.get_animation(target)
+	var an: Animation = ap.get_animation(clip)
 	if an != null and an.loop_mode == Animation.LOOP_NONE:
 		an.loop_mode = Animation.LOOP_LINEAR
-	if ap.current_animation != target:
-		ap.play(target)
+	if ap.current_animation != clip:
+		ap.play(clip, 0.25)
+	# 站立时按原速播；行走时播放速率 = 实际速度 / 片段自然速度
+	ap.speed_scale = 1.0 if (not is_bird and v <= 0.06) else clampf(v / maxf(ref_v, 0.01), 0.45, 1.9)
 
 
 func _on_time_changed(_preset: String) -> void:
@@ -518,6 +538,12 @@ func _enter_route(h: Dictionary, index: int) -> void:
 
 
 func _actor_free(p: Vector2) -> bool:
+	# 池塘与六角亭对行人同样禁入（reserved 框是方形的，这里按圆形判）
+	if p.distance_to(Vector2(Config.POND_X, Config.POND_Z)) < Config.POND_R + 0.6:
+		return false
+	if absf(p.x - Config.PAVILION_X) < Config.PAVILION_HALF and \
+			absf(p.y - Config.PAVILION_Z) < Config.PAVILION_HALF:
+		return false
 	return Placement.is_free_actor(Placement.box_at(
 		Vector3(p.x, Config.GROUND_Y + 0.9, p.y), BODY_SIZE))
 
@@ -945,15 +971,19 @@ func _sync_critter(c: Dictionary, info: Dictionary) -> void:
 	var node: Node3D = info["node"] as Node3D
 	if node == null:
 		return
-	_play_cached_anim(info.get("anim") as AnimationPlayer, bool(c["moving"]))
+	_play_critter_anim(c, info)
 	var pos: Vector2 = c["pos"]
-	var bob: float = 0.0
-	if bool(c["moving"]):
-		bob = absf(sin(_time * 8.0 + float(c["phase"]))) * 0.025
 	var cs: float = float(info.get("scale", 1.0))
-	node.transform = Transform3D(
-		Basis(Vector3.UP, float(c["yaw"])) * Basis.from_scale(Vector3(cs, cs, cs)),
-		Vector3(pos.x, Config.GROUND_Y - float(info["offset"]) + bob, pos.y))
+	var basis: Basis = Basis(Vector3.UP, float(c["yaw"])) * Basis.from_scale(Vector3(cs, cs, cs))
+	if str(c["kind"]) == "bird":
+		# 盘旋时向圆心侧倾
+		basis = basis * Basis(Vector3(0.0, 0.0, 1.0), 0.28)
+		var alt: float = float(c["alt"]) + sin(_time * 0.9 + float(c["phase"])) * 0.9
+		node.transform = Transform3D(basis, Vector3(pos.x, alt, pos.y))
+		return
+	# 不再加人工上下颠：动画自带重心起伏，人工 bob 会让蹄子离地/陷地，步态失配
+	node.transform = Transform3D(basis,
+		Vector3(pos.x, Config.GROUND_Y - float(info["offset"]), pos.y))
 
 
 func _sync_all() -> void:
@@ -966,77 +996,228 @@ func _sync_all() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 动物（沿用原有随机漫步）
+# 动物：按步态自然速度行走 + 平滑转向 + 池塘/建筑避让；鸟改为盘旋飞行
 # ---------------------------------------------------------------------------
 func _build_critters() -> void:
 	_critters = []
 	for i in range(Config.NPC_ANIMAL_COUNT):
-		var home: Vector2 = ANIMAL_HOMES[i % ANIMAL_HOMES.size()]
+		var home: Vector2 = _safe_home(ANIMAL_HOMES[i % ANIMAL_HOMES.size()])
 		_critters.append({
 			"kind": "animal",
 			"idx": i,
 			"pos": home,
 			"home": home,
 			"target": home + Vector2(1.0, 0.0),
-			"yaw": 0.0,
-			"speed": 0.45 + float(i % 4) * 0.06,
-			"radius": 5.0 + float(i % 3) * 1.5,
+			"yaw": randf_range(0.0, TAU),
+			"nat_walk": 0.6,
+			"nat_run": 1.2,
+			"cur_speed": 0.0,
+			"speed_jit": 1.0,
+			"trot_t": 0.0,
+			"blocked": 0.0,
+			"radius": 6.0 + float(i % 3) * 1.5,
 			"scale": 1.0,
 			"phase": float(i) * 0.9,
-			"dwell": randf_range(0.0, 1.0),
+			"dwell": randf_range(0.0, 1.5),
 			"moving": false,
 		})
 	for i in range(Config.NPC_SMALL_COUNT):
-		var home: Vector2 = SMALL_HOMES[i % SMALL_HOMES.size()]
+		var home2: Vector2 = _safe_home(SMALL_HOMES[i % SMALL_HOMES.size()])
 		_critters.append({
 			"kind": "small",
 			"idx": i,
-			"pos": home,
-			"home": home,
-			"target": home + Vector2(0.8, 0.6),
-			"yaw": 0.0,
-			"speed": 0.5 + float(i % 3) * 0.08,
+			"pos": home2,
+			"home": home2,
+			"target": home2 + Vector2(0.8, 0.6),
+			"yaw": randf_range(0.0, TAU),
+			"nat_walk": 0.4,
+			"nat_run": 0.8,
+			"cur_speed": 0.0,
+			"speed_jit": 1.0,
+			"trot_t": 0.0,
+			"blocked": 0.0,
 			"radius": 6.0 + float(i % 2) * 2.0,
-			"scale": 0.55,
+			"scale": 1.0,
 			"phase": float(i) * 1.1,
-			"dwell": randf_range(0.0, 1.0),
+			"dwell": randf_range(0.0, 1.5),
 			"moving": false,
+		})
+	# 鸟：唯一的动作是扇翅，所以让它在池塘上空盘旋而不是在地上走
+	for i in range(Config.NPC_BIRD_COUNT):
+		var a: float = TAU * float(i) / float(maxi(Config.NPC_BIRD_COUNT, 1))
+		var r: float = 7.0 + float(i % 3) * 2.5
+		_critters.append({
+			"kind": "bird",
+			"idx": i,
+			"pos": BIRD_ORBIT + Vector2(cos(a), sin(a)) * r,
+			"home": BIRD_ORBIT,
+			"target": BIRD_ORBIT,
+			"yaw": 0.0,
+			"nat_walk": 5.0,
+			"nat_run": 5.0,
+			"cur_speed": 5.0,
+			"speed_jit": 1.0,
+			"trot_t": 0.0,
+			"blocked": 0.0,
+			"radius": r,
+			"orbit_rate": 0.34 + float(i % 2) * 0.06,
+			"alt": BIRD_ALT + float(i % 3) * 1.6,
+			"scale": 1.0,
+			"phase": a,
+			"dwell": 0.0,
+			"moving": true,
 		})
 
 
+# 常驻点可能被建筑/树占了：挪到最近的空地
+func _safe_home(wanted: Vector2) -> Vector2:
+	var spot: Vector3 = Placement.find_nearest_free(
+		Vector3(wanted.x, Config.GROUND_Y, wanted.y), Vector3(3.0, 1.0, 3.0))
+	if spot.y < -900.0:
+		return wanted
+	return Vector2(spot.x, spot.z)
+
+
+# 动物可走判定：occupied 之外还要避开池塘（圆形）与六角亭。
+# 旧实现只用 is_free_actor，reserved 的水域被忽略 → 牛羊直接在池子里走。
+func _critter_free(p: Vector2, c: Dictionary = {}) -> bool:
+	if p.distance_to(Vector2(Config.POND_X, Config.POND_Z)) < Config.POND_R + 1.15:
+		return false
+	if absf(p.x - Config.PAVILION_X) < Config.PAVILION_HALF + 0.7 and \
+			absf(p.y - Config.PAVILION_Z) < Config.PAVILION_HALF + 0.7:
+		return false
+	var body: Vector3 = c.get("body", CRITTER_BODY) as Vector3
+	return Placement.is_free_actor(Placement.box_at(
+		Vector3(p.x, Config.GROUND_Y + 0.4, p.y), body))
+
+
+func _pick_critter_target(c: Dictionary, arrived: bool) -> void:
+	var home: Vector2 = c["home"]
+	var radius: float = float(c["radius"])
+	var chosen: Vector2 = c["pos"]
+	for attempt in range(10):
+		var a: float = randf() * TAU
+		var r: float = sqrt(randf()) * radius * (1.0 - float(attempt) * 0.07)
+		var p: Vector2 = home + Vector2(cos(a), sin(a)) * r
+		if not _critter_free(p, c):
+			continue
+		var crowded: bool = false
+		var my_r: float = maxf(CRITTER_SEP, float((c.get("body", CRITTER_BODY) as Vector3).x))
+		for o in _critters:
+			if o == c or str(o["kind"]) == "bird":
+				continue
+			var o_r: float = maxf(CRITTER_SEP, float((o.get("body", CRITTER_BODY) as Vector3).x))
+			if (o["pos"] as Vector2).distance_to(p) < (my_r + o_r) * 0.5:
+				crowded = true
+				break
+		if crowded:
+			continue
+		chosen = p
+		break
+	c["target"] = chosen
+	# arrived=true：走到目标后原地待一会儿再走；false：待够了 / 被挡住，立刻动身
+	c["dwell"] = randf_range(1.5, 6.0) if arrived else 0.0
+	c["speed_jit"] = randf_range(0.88, 1.12)
+	c["trot_t"] = randf_range(2.5, 4.5) if (arrived and randf() < 0.2) else 0.0
+	c["blocked"] = 0.0
+
+
 func _move_critter(c: Dictionary, dt: float) -> void:
-	if c["dwell"] > 0.0:
+	if str(c["kind"]) == "bird":
+		_fly_bird(c, dt)
+		return
+	if float(c["dwell"]) > 0.0:
 		c["dwell"] = float(c["dwell"]) - dt
-		c["moving"] = false
+		var slow: float = move_toward(float(c["cur_speed"]), 0.0, 1.5 * dt)
+		# 收步时速度掉到动画最低速率（0.45 倍）以下就直接站定，
+		# 否则最后半秒会出现「腿还在迈、身体已经不动」的滑步
+		c["cur_speed"] = 0.0 if slow < float(c["nat_walk"]) * 0.45 else slow
+		c["moving"] = float(c["cur_speed"]) > 0.06
+		if float(c["dwell"]) <= 0.0:
+			_pick_critter_target(c, false)
 		return
-	var to: Vector2 = (c["target"] as Vector2) - (c["pos"] as Vector2)
+	var pos: Vector2 = c["pos"]
+	var to: Vector2 = (c["target"] as Vector2) - pos
 	var dist: float = to.length()
-	var step: float = float(c["speed"]) * _speed_scale * dt
-	if dist <= maxf(step, 0.2):
-		c["target"] = (c["home"] as Vector2) + _rand_offset() * randf_range(0.5, float(c["radius"]))
-		c["dwell"] = randf_range(0.2, 1.2)
-		c["moving"] = false
+	if dist < 0.5:
+		_pick_critter_target(c, true)
 		return
-	var dir: Vector2 = to / dist
-	var next_pos: Vector2 = (c["pos"] as Vector2) + dir * step
-	var animal_box: AABB = Placement.box_at(
-		Vector3(next_pos.x, Config.GROUND_Y + 0.4, next_pos.y),
-		Vector3(0.9, 0.8, 1.3))
-	if not Placement.is_free_actor(animal_box):
-		# 撞到占位就换一个随机目标，不穿模
-		c["target"] = (c["home"] as Vector2) + _rand_offset() * randf_range(0.5, float(c["radius"]))
-		c["moving"] = false
-		return
+	# 走朝向而不是直接朝目标平移：转弯半径有限，步态才对得上
+	var want: float = atan2(to.x, to.y)
+	var diff: float = wrapf(want - float(c["yaw"]), -PI, PI)
+	var turn: float = CRITTER_TURN * dt
+	c["yaw"] = float(c["yaw"]) + clampf(diff, -turn, turn)
+	var align: float = maxf(0.0, cos(diff))
+	var trotting: bool = float(c["trot_t"]) > 0.0
+	var nat: float = float(c["nat_run"]) if trotting else float(c["nat_walk"])
+	var v: float = nat * float(c["speed_jit"]) * (0.25 + 0.75 * align)
+	# 速度必须落在动画可表达的区间里（播放速率 0.45~1.9 倍），
+	# 否则宁可让动物走快/走慢一点，也不让它滑步。
+	v = clampf(v, nat * 0.45, nat * 1.9)
+	c["cur_speed"] = maxf(move_toward(float(c["cur_speed"]), v, 1.4 * dt), nat * 0.45)
+	var step: float = float(c["cur_speed"]) * dt
+	var fwd: Vector2 = Vector2(sin(float(c["yaw"])), cos(float(c["yaw"])))
+	var next_pos: Vector2 = pos + fwd * step
+	if not _critter_free(next_pos, c):
+		c["blocked"] = float(c["blocked"]) + dt
+		var side: Vector2 = Vector2(fwd.y, -fwd.x)
+		if _critter_free(pos + side * step, c):
+			next_pos = pos + side * step
+		elif _critter_free(pos - side * step, c):
+			next_pos = pos - side * step
+		else:
+			c["cur_speed"] = 0.0
+			c["moving"] = false
+			if float(c["blocked"]) > 0.6:
+				_pick_critter_target(c, false)
+			return
+	else:
+		c["blocked"] = 0.0
 	c["pos"] = next_pos
-	c["yaw"] = atan2(dir.x, dir.y)
+	c["moving"] = float(c["cur_speed"]) > 0.06
+	if trotting:
+		c["trot_t"] = float(c["trot_t"]) - dt
+
+
+func _fly_bird(c: Dictionary, dt: float) -> void:
+	var t: float = _time * float(c["orbit_rate"]) + float(c["phase"])
+	var r: float = float(c["radius"]) + sin(t * 0.7) * 1.4
+	var p: Vector2 = (c["home"] as Vector2) + Vector2(cos(t), sin(t)) * r
+	var d: Vector2 = p - (c["pos"] as Vector2)
+	if d.length() > 0.0001:
+		c["yaw"] = lerp_angle(float(c["yaw"]), atan2(d.x, d.y), minf(1.0, dt * 6.0))
+		c["cur_speed"] = float(c["nat_walk"]) * (1.0 + 0.12 * sin(t * 1.9))
+	c["pos"] = p
 	c["moving"] = true
 
 
-func _rand_offset() -> Vector2:
-	var offset: Vector2 = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
-	if offset.length() < 0.001:
-		offset = Vector2.RIGHT
-	return offset.normalized()
+func _separate_critters() -> void:
+	var n: int = _critters.size()
+	for i in range(n):
+		var a: Dictionary = _critters[i]
+		if str(a["kind"]) == "bird":
+			continue
+		for j in range(i + 1, n):
+			var b: Dictionary = _critters[j]
+			if str(b["kind"]) == "bird":
+				continue
+			var ra: float = maxf(CRITTER_SEP, float((a.get("body", CRITTER_BODY) as Vector3).x))
+			var rb: float = maxf(CRITTER_SEP, float((b.get("body", CRITTER_BODY) as Vector3).x))
+			var need: float = (ra + rb) * 0.5
+			var d: Vector2 = (a["pos"] as Vector2) - (b["pos"] as Vector2)
+			var l: float = d.length()
+			if l >= need:
+				continue
+			if l < 0.0001:
+				d = Vector2(0.01, 0.01)
+				l = d.length()
+			var push: Vector2 = d / l * (need - l) * 0.5
+			var na: Vector2 = (a["pos"] as Vector2) + push
+			if _critter_free(na, a):
+				a["pos"] = na
+			var nb: Vector2 = (b["pos"] as Vector2) - push
+			if _critter_free(nb, b):
+				b["pos"] = nb
 
 
 func _process(delta: float) -> void:
@@ -1060,4 +1241,5 @@ func _process(delta: float) -> void:
 	_separate()
 	for c in _critters:
 		_move_critter(c, dt)
+	_separate_critters()
 	_sync_all()
