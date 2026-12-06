@@ -1,4 +1,4 @@
-# 3D Town — Godot Mac 版（P2 全量移植）
+# 动漫小镇 — Godot Mac 版（P2 全量移植）
 
 基于 `GODOT_MAC_GDD.md` 第 13 节冻结范围，用 Godot 4.7.2-stable 重建 Three.js 网页版的 10 个功能域。
 
@@ -27,7 +27,7 @@ GODOT=/Applications/Godot.app/Contents/MacOS/Godot
 | `ground/` | 520m 地面、14 条路、城墙、广场、步行街铺装 | GF1 |
 | `pedestrian/` | 350m 步行街、84m 骑楼、50 店铺、灯笼串、牌坊 | GF2 |
 | `scenery/` | 水系、亭、假山、绿化、船、瀑布 | GF8 |
-| `traffic/` | 64 辆 8 车型、信号灯、车灯、夜间减量 | GF5 |
+| `traffic/` | 128 辆 8 车型、信号灯、车灯、夜间减量 | GF5 |
 | `npc/` | 程序化人形/动物，店主/访客/行旅行为 | GF6 |
 | `lights/` | 4 时辰×晴雨、雾/曝光/夜灯、星空/雨丝 | GF7 |
 | `player/` | 第一人称 WASD+跑跳+碰撞 | GF3 |

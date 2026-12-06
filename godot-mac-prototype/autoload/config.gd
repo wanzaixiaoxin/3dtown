@@ -13,6 +13,9 @@ const VIEWPORT_H: int = 1440
 var pixel_scale: float = PIXEL_SCALE_DEFAULT
 
 func _ready() -> void:
+	var viewport: Viewport = get_viewport()
+	viewport.msaa_3d = Viewport.MSAA_2X
+	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	apply_pixel_scale(pixel_scale)
 
 func apply_pixel_scale(value: float) -> void:
@@ -65,9 +68,9 @@ const PLAZA_RADIUS: float = 11.0
 const WALL_HEIGHT: float = 3.6
 const WALL_THICKNESS: float = 1.4
 
-# 车流通行线：只走 ±100（主干道）与 ±200（次干道）。
-# x=0 是古镇步行街廊道、z=0 穿过中心广场，都不能让车进。
-const TRAFFIC_ROADS: Array[float] = [-200.0, -100.0, 100.0, 200.0]
+# 车流通行线：±100（主干道）、±200（次干道）与 z=0 中央横向道路。
+# x=0 是古镇步行街廊道，车辆只能直行穿过，不能转入。
+const TRAFFIC_ROADS: Array[float] = [-200.0, -100.0, 0.0, 100.0, 200.0]
 
 # 道路宽度：±100 主干道 14m（双向 4 车道），其余 11m（双向 2 车道）。
 # 旧实现把 14m 给了 x=0/z=0（车不走的那两条），车流实际走的 ±100/±200 只有 9m，
@@ -86,7 +89,7 @@ const LANE_WIDTH: float = 3.5
 # 车道中心到道路中线的距离（按车道序号，从内到外）
 const LANE_OFFSETS_MAIN: Array[float] = [1.75, 5.25]
 const LANE_OFFSETS_MINOR: Array[float] = [1.75]
-const MARK_Y: float = 0.058
+const MARK_Y: float = 0.078
 const DASH_LEN: float = 2.0
 const DASH_GAP: float = 4.0
 const LINE_W: float = 0.15
@@ -112,7 +115,7 @@ const SKYLINE_LANDMARK_MIN: float = 140.0
 const SKYLINE_LANDMARK_MAX: float = 180.0
 
 # ---------- 19 分区 ----------
-# kind: office/apartment/park/community/school/workshop/villas/police/fire/stadium/
+# kind: office/apartment/park/community/school/hospital/mall/amusement/workshop/villas/police/fire/stadium/
 #       factory/logistics/farm/prison/station/parking/market/infill/gate
 # tier: low/mid/high/landmark/green
 # 与 web 版 districts.js CITY_ZONES 对齐：原始格坐标 ×3.125，内环 4×4 功能分区
@@ -122,16 +125,16 @@ const BLOCK_CENTERS: Array[float] = [-220.0, -150.0, -50.0, 50.0, 150.0, 220.0]
 const DISTRICTS: Array = [
 	{"key":"office",      "x":150.0, "z":-150.0, "w":78.0,"d":78.0, "kind":"office",     "tier":"high"},
 	{"key":"apartment",   "x":150.0, "z":-50.0,  "w":78.0,"d":78.0, "kind":"apartment",  "tier":"mid"},
-	{"key":"park_n",      "x":50.0,  "z":-150.0, "w":78.0,"d":78.0, "kind":"park",       "tier":"green"},
+	{"key":"hospital",    "x":50.0,  "z":-150.0, "w":78.0,"d":78.0, "kind":"hospital",   "tier":"mid"},
 	{"key":"community_n", "x":-50.0, "z":-150.0, "w":78.0,"d":78.0, "kind":"community",  "tier":"low"},
 	{"key":"school",      "x":-150.0,"z":-150.0, "w":78.0,"d":78.0, "kind":"school",     "tier":"low"},
 	{"key":"workshop",    "x":-150.0,"z":-50.0,  "w":78.0,"d":78.0, "kind":"workshop",   "tier":"low"},
 	{"key":"villas",      "x":-150.0,"z":50.0,   "w":78.0,"d":78.0, "kind":"villas",     "tier":"low"},
 	{"key":"police",      "x":150.0, "z":50.0,   "w":78.0,"d":78.0, "kind":"police",     "tier":"low"},
 	{"key":"fire",        "x":50.0,  "z":150.0,  "w":78.0,"d":78.0, "kind":"fire",       "tier":"low"},
-	{"key":"community_s", "x":150.0, "z":150.0,  "w":78.0,"d":78.0, "kind":"community",  "tier":"low","variant":1},
+	{"key":"mall",        "x":150.0, "z":150.0,  "w":78.0,"d":78.0, "kind":"mall",       "tier":"mid"},
 	{"key":"stadium",     "x":-50.0, "z":150.0,  "w":78.0,"d":78.0, "kind":"stadium",    "tier":"mid"},
-	{"key":"park_s",      "x":-150.0,"z":150.0,  "w":78.0,"d":78.0, "kind":"park",       "tier":"green"},
+	{"key":"amusement",   "x":-150.0,"z":150.0,  "w":78.0,"d":78.0, "kind":"amusement",  "tier":"green"},
 	{"key":"factory",     "x":219.0, "z":-150.0, "w":26.0,"d":78.0, "kind":"factory",    "tier":"low"},
 	{"key":"logistics",   "x":219.0, "z":-219.0, "w":26.0,"d":26.0, "kind":"logistics",  "tier":"low"},
 	{"key":"farm_e",      "x":219.0, "z":50.0,   "w":26.0,"d":78.0, "kind":"farm",       "tier":"green"},
@@ -143,9 +146,9 @@ const DISTRICTS: Array = [
 
 # 核心天际线锚点：地标与两栋高层，避开古镇中轴视线
 const LANDMARKS: Array = [
-	{"x": 150.0,"z": 165.0,"h": 165.0,"w": 16.0,"kind":"landmark"},
+	{"x": 75.0,"z": 50.0,"h": 165.0,"w": 16.0,"kind":"landmark"},
 	{"x": 120.0,"z":-120.0,"h":  92.0,"w": 13.0,"kind":"tower"},
-	{"x":-125.0,"z": 120.0,"h":  78.0,"w": 12.0,"kind":"tower"},
+	{"x":-75.0,"z": 50.0,"h":  78.0,"w": 12.0,"kind":"tower"},
 ]
 
 # ---------- 配色（古镇暖街 / 现代冷城） ----------
@@ -329,7 +332,7 @@ const WEATHER_FOG_NEAR_SCALE: float = 0.45
 const WEATHER_FOG_FAR_SCALE: float = 0.55
 
 # ---------- 车流 ----------
-const VEHICLE_COUNT: int = 64
+const VEHICLE_COUNT: int = 128
 const VEHICLE_TYPES: Array = [
 	{"kind":"sedan",   "weight":30, "size":Vector3(1.9,1.45,4.2)},
 	{"kind":"hatch",   "weight":18, "size":Vector3(1.8,1.50,3.6)},
@@ -371,7 +374,7 @@ const VEHICLE_PAINT_CARGO: Array = [
 const TRAFFIC_LIGHT_CYCLE: float = 16.0
 const TRAFFIC_TURN_PROB: float = 0.42
 const TRAFFIC_SPEED: float = 8.0
-const TRAFFIC_NIGHT_RATIO: float = 0.35
+const TRAFFIC_NIGHT_RATIO: float = 0.55
 
 # 信号相位：每个轴向 6s 绿 + 2s 黄，两轴交替；z 轴先绿。
 const SIGNAL_GREEN: float = 6.0

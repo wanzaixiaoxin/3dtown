@@ -146,6 +146,7 @@ func pbr_material(set_name: String, tint: Color = Color.WHITE, roughness: float 
 			mat.roughness_texture = rough
 	mat.albedo_color = tint
 	mat.roughness = roughness
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_mat_cache[key] = mat
 	return mat
 

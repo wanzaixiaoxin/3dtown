@@ -352,7 +352,7 @@ func _process(delta: float) -> void:
 	var s: Dictionary = Perf.snapshot()
 	var scale: float = float(s["pixel_scale"])
 	_perf_label.text = (
-		"Godot 4.7.2 · 古镇漫游\n"
+		"Godot 4.7.2 · 动漫小镇\n"
 		+ "FPS %s   帧 %s ms\n"
 		+ "DC %s   面 %s\n"
 		+ "像素比 %.2f → %dx%d\n"

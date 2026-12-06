@@ -1,4 +1,4 @@
-# ref: GF5 | 全量车流：64 辆 8 车型、右行制、车道标线对齐、三相位信号灯、贝塞尔转弯、夜间车灯
+# ref: GF5 | 全量车流：128 辆 8 车型、右行制、车道标线对齐、三相位信号灯、贝塞尔转弯、夜间车灯
 # 引擎: Godot 4.7.2-stable
 # 车身按「车体形状」分 6 组 MultiMesh（每组 2 个 surface：车漆 / 玻璃），
 # 车轮 / 轮毂 / 前后灯 / 保险杠 / 货箱 / 顶灯各 1 组，每帧只改 instance transform。
@@ -141,14 +141,15 @@ var _allowed: int = Config.VEHICLE_COUNT
 var _head_mat: StandardMaterial3D = null
 var _tail_mat: StandardMaterial3D = null
 var _brake_mat: StandardMaterial3D = null
+var _paint_tex: Texture2D = null
 
 
 func _ready() -> void:
 	_night_target = 1.0 if GameState.current_time == "night" else 0.0
 	_night_amount = _night_target
-	_allowed = int(round(float(Config.VEHICLE_COUNT) * (1.0 - 0.65 * _night_amount)))
+	_allowed = int(round(float(Config.VEHICLE_COUNT) * (1.0 - (1.0 - Config.TRAFFIC_NIGHT_RATIO) * _night_amount)))
 
-	# 路网只走 ±100 / ±200；x=0 是古镇步行街廊道、z=0 穿过中心广场，都不能让车进。
+	# 车辆走 ±100 / ±200 与 z=0 中央横向道路；x=0 步行街不允许转入。
 	_roads = []
 	for line in Config.TRAFFIC_ROADS:
 		_roads.append(float(line))
@@ -170,23 +171,43 @@ func _on_time_changed(_preset: String) -> void:
 func _paint_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color.WHITE
-	mat.metallic = 0.55
-	mat.roughness = 0.32
-	# 清漆层：金属漆 + 清漆才像真车漆，纯漫反射会像塑料玩具
+	mat.metallic = 0.42
+	mat.roughness = 0.24
 	mat.clearcoat_enabled = true
-	mat.clearcoat = 0.6
-	mat.clearcoat_roughness = 0.12
+	mat.clearcoat = 1.0
+	mat.clearcoat_roughness = 0.08
+	mat.albedo_texture = _paint_flake_texture()
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3(5.0, 5.0, 5.0)
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	return mat
 
 
+func _paint_flake_texture() -> Texture2D:
+	if _paint_tex != null:
+		return _paint_tex
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = Config.CITY_SEED + 811
+	var image: Image = Image.create(64, 64, false, Image.FORMAT_RGB8)
+	for y in range(64):
+		for x in range(64):
+			var v: float = rng.randf_range(0.90, 1.0)
+			image.set_pixel(x, y, Color(v, v, v, 1.0))
+	image.generate_mipmaps()
+	_paint_tex = ImageTexture.create_from_image(image)
+	return _paint_tex
+
+
 func _glass_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.07, 0.10, 0.13, 1.0)
-	mat.metallic = 0.55
-	mat.roughness = 0.10
-	# 不开 vertex_color_use_as_albedo：玻璃不能被 instance 漆色染成车身色
+	mat.albedo_color = Color(0.035, 0.07, 0.10, 1.0)
+	mat.metallic = 0.28
+	mat.roughness = 0.06
+	mat.clearcoat_enabled = true
+	mat.clearcoat = 0.85
+	mat.clearcoat_roughness = 0.05
 	return mat
 
 
@@ -392,7 +413,7 @@ func _wheel_mesh() -> ArrayMesh:
 	cyl.top_radius = 0.5
 	cyl.bottom_radius = 0.5
 	cyl.height = 1.0
-	cyl.radial_segments = 16
+	cyl.radial_segments = 24
 	cyl.rings = 1
 	var g: Geo = Geo.new()
 	g.append_mesh(cyl, Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO))
@@ -506,7 +527,7 @@ func _build_vehicles() -> void:
 	_cargo_mm = _new_multimesh(box, Config.VEHICLE_COUNT, true)
 	_cargo.multimesh = _cargo_mm
 	_cargo.material_override = _plain_material(Color.WHITE, 0.62, 0.12)
-	_extra_mm = _new_multimesh(box, Config.VEHICLE_COUNT * 2, true)
+	_extra_mm = _new_multimesh(box, Config.VEHICLE_COUNT * 8, true)
 	_extras.multimesh = _extra_mm
 	_extras.material_override = _plain_material(Color.WHITE, 0.4, 0.1)
 
@@ -626,7 +647,8 @@ func _hide_vehicle(i: int) -> void:
 		_hide(_head_mm, i * 2 + k)
 		_hide(_tail_mm, i * 2 + k)
 		_hide(_brake_mm, i * 2 + k)
-		_hide(_extra_mm, i * 2 + k)
+	for k in range(8):
+		_hide(_extra_mm, i * 8 + k)
 	for k in range(3):
 		_hide(_trim_mm, i * 3 + k)
 	_hide(_cargo_mm, i)
@@ -711,6 +733,25 @@ func _advance_turn(v: Dictionary, dt: float) -> void:
 func _update_vehicles(dt: float) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = int(_time * 1000.0) + 17
+	var pose_data: Array[Dictionary] = []
+	pose_data.resize(_allowed)
+	var grid: Dictionary = {}
+	for j in range(_allowed):
+		var other: Dictionary = _vehicles[j]
+		var pose: Vector3
+		var yaw: float
+		if other["turn"] != null:
+			pose = Vector3(float(other["rx"]), 0.0, float(other["rz"]))
+			yaw = float(other["ryaw"])
+		else:
+			pose = _pose(str(other["axis"]), float(other["road"]), int(other["dir"]),
+				_lane_offset(float(other["road"]), int(other["lane"])), float(other["p"]))
+			yaw = _yaw_of(str(other["axis"]), int(other["dir"]))
+		pose_data[j] = {"pose": pose, "yaw": yaw}
+		var cell: Vector2i = Vector2i(floori(pose.x / 12.0), floori(pose.z / 12.0))
+		if not grid.has(cell):
+			grid[cell] = []
+		(grid[cell] as Array).append(j)
 	for i in range(_vehicles.size()):
 		if i >= _allowed:  # 夜间休眠车辆保留状态，不更新也不渲染
 			continue
@@ -746,43 +787,40 @@ func _update_vehicles(dt: float) -> void:
 		var my_yaw: float = _yaw_of(str(v["axis"]), int(v["dir"]))
 		var my_fwd: Vector3 = Vector3(sin(my_yaw), 0.0, cos(my_yaw))
 		var my_right: Vector3 = Vector3(cos(my_yaw), 0.0, -sin(my_yaw))
-		for j in range(_vehicles.size()):
-			if j == i or j >= _allowed:
-				continue
-			var other: Dictionary = _vehicles[j]
-			var o_pose: Vector3
-			var o_yaw: float
-			if other["turn"] != null:
-				o_pose = Vector3(float(other["rx"]), 0.0, float(other["rz"]))
-				o_yaw = float(other["ryaw"])
-			else:
-				o_pose = _pose(str(other["axis"]), float(other["road"]), int(other["dir"]),
-					_lane_offset(float(other["road"]), int(other["lane"])), float(other["p"]))
-				o_yaw = _yaw_of(str(other["axis"]), int(other["dir"]))
-			var rel: Vector3 = o_pose - my_pose
-			var ahead: float = rel.dot(my_fwd)
-			if ahead <= 0.0 or ahead > 34.0:
-				continue
-			var lateral: float = absf(rel.dot(my_right))
-			var o_half_w: float = float(other["size"].x) * 0.5
-			if lateral > half_w + o_half_w + 0.35:
-				continue
-			# 对向行驶且在动的车不算前车（各走各的道）
-			var o_fwd: Vector3 = Vector3(sin(o_yaw), 0.0, cos(o_yaw))
-			if o_fwd.dot(my_fwd) < -0.3 and float(other["speed"]) > 1.0:
-				continue
-			var gap: float = ahead - half_l - float(other["size"].z) * 0.5
-			var min_gap: float = 2.6
-			if gap < min_gap + 8.0:
-				target = minf(target, maxf(0.0, (gap - min_gap) * 1.4))
-				if gap < min_gap + 2.0:
-					braking = true
+		var base_cell: Vector2i = Vector2i(floori(my_pose.x / 12.0), floori(my_pose.z / 12.0))
+		var axis: String = str(v["axis"])
+		var direction: int = int(v["dir"])
+		for step in range(5):
+			for lane in [-1, 0, 1]:
+				var cell: Vector2i = base_cell + (Vector2i(lane, step * direction) if axis == "z" else Vector2i(step * direction, lane))
+				for j in grid.get(cell, []) as Array:
+					if j == i:
+						continue
+					var other: Dictionary = _vehicles[j]
+					var data: Dictionary = pose_data[j]
+					var rel: Vector3 = (data["pose"] as Vector3) - my_pose
+					var ahead: float = rel.dot(my_fwd)
+					if ahead <= 0.0 or ahead > 34.0:
+						continue
+					var lateral: float = absf(rel.dot(my_right))
+					var o_half_w: float = float(other["size"].x) * 0.5
+					if lateral > half_w + o_half_w + 0.35:
+						continue
+					var o_fwd: Vector3 = Vector3(sin(float(data["yaw"])), 0.0, cos(float(data["yaw"])))
+					if o_fwd.dot(my_fwd) < -0.3 and float(other["speed"]) > 1.0:
+						continue
+					var gap: float = ahead - half_l - float(other["size"].z) * 0.5
+					var min_gap: float = 2.6
+					if gap < min_gap + 8.0:
+						target = minf(target, maxf(0.0, (gap - min_gap) * 1.4))
+						if gap < min_gap + 2.0:
+							braking = true
 
 		v["brake"] = braking or float(v["speed"]) < 0.6
 		v["speed"] = float(v["speed"]) + (target - float(v["speed"])) * minf(1.0, dt * 3.0)
 		v["p"] = float(v["p"]) + float(v["speed"]) * float(v["dir"]) * dt
 
-		# 步行街与中心广场只直行通过，不允许车辆转入。
+		# 步行街只直行通过，不允许车辆转入。
 		if dist <= box_half and state == 0 and Config.is_traffic_road(cross) and rng.randf() < Config.TRAFFIC_TURN_PROB:
 			_begin_turn(v, cross, rng)
 
@@ -820,7 +858,8 @@ func _render() -> void:
 				_hide(_head_mm, i * 2 + k)
 				_hide(_tail_mm, i * 2 + k)
 				_hide(_brake_mm, i * 2 + k)
-				_hide(_extra_mm, i * 2 + k)
+			for k in range(8):
+				_hide(_extra_mm, i * 8 + k)
 			for k in range(3):
 				_hide(_trim_mm, i * 3 + k)
 			_hide(_cargo_mm, i)
@@ -905,21 +944,47 @@ func _render() -> void:
 		if kind == "taxi" and spec.has("cabin"):
 			var roof_y: float = float(spec["cabin"]["yt"])
 			var zc: float = (float(spec["cabin"]["zt0"]) + float(spec["cabin"]["zt1"])) * 0.5
-			_write(_extra_mm, i * 2, base + forward * zc + Vector3(0.0, roof_y + 0.09, 0.0),
+			_write(_extra_mm, i * 8, base + forward * zc + Vector3(0.0, roof_y + 0.09, 0.0),
 				Vector3(0.52, 0.18, 0.22), yaw)
-			_extra_mm.set_instance_color(i * 2, Color(1.0, 0.86, 0.20, 1.0))
-			_hide(_extra_mm, i * 2 + 1)
+			_extra_mm.set_instance_color(i * 8, Color(1.0, 0.86, 0.20, 1.0))
+			_hide(_extra_mm, i * 8 + 1)
 		elif kind == "police" and spec.has("cabin"):
 			var roof_y2: float = float(spec["cabin"]["yt"])
 			var zc2: float = (float(spec["cabin"]["zt0"]) + float(spec["cabin"]["zt1"])) * 0.5
 			var ep: Vector3 = base + forward * zc2 + Vector3(0.0, roof_y2 + 0.07, 0.0)
-			_write(_extra_mm, i * 2, ep + right * 0.28, Vector3(0.52, 0.12, 0.26), yaw)
-			_extra_mm.set_instance_color(i * 2, Color(0.10, 0.30, 0.95, 1.0))
-			_write(_extra_mm, i * 2 + 1, ep - right * 0.28, Vector3(0.52, 0.12, 0.26), yaw)
-			_extra_mm.set_instance_color(i * 2 + 1, Color(0.92, 0.12, 0.10, 1.0))
+			_write(_extra_mm, i * 8, ep + right * 0.28, Vector3(0.52, 0.12, 0.26), yaw)
+			_extra_mm.set_instance_color(i * 8, Color(0.10, 0.30, 0.95, 1.0))
+			_write(_extra_mm, i * 8 + 1, ep - right * 0.28, Vector3(0.52, 0.12, 0.26), yaw)
+			_extra_mm.set_instance_color(i * 8 + 1, Color(0.92, 0.12, 0.10, 1.0))
 		else:
-			_hide(_extra_mm, i * 2)
-			_hide(_extra_mm, i * 2 + 1)
+			_hide(_extra_mm, i * 8)
+			_hide(_extra_mm, i * 8 + 1)
+
+		var mirror_y: float = 1.55
+		var mirror_z: float = float(front[0]) - 0.9
+		var mirror_x: float = float(front[3]) + 0.12
+		var handle_y: float = 1.0
+		if spec.has("cabin"):
+			var cabin: Dictionary = spec["cabin"]
+			mirror_y = float(cabin["yb"]) + 0.10
+			mirror_z = float(cabin["zb1"]) - 0.20
+			mirror_x = float(cabin["wb"]) + 0.14
+			handle_y = float(cabin["yb"]) - 0.10
+		for side in [-1.0, 1.0]:
+			var detail_i: int = i * 8 + 2 + (0 if side < 0.0 else 1)
+			var mp: Vector3 = base + forward * mirror_z + right * mirror_x * float(side) + Vector3(0.0, mirror_y, 0.0)
+			_write(_extra_mm, detail_i, mp, Vector3(0.22, 0.12, 0.32), yaw)
+			_extra_mm.set_instance_color(detail_i, (v["paint"] as Color).darkened(0.08))
+			var hp: Vector3 = base + forward * (mirror_z - 0.85) + right * (mirror_x - 0.06) * float(side) + Vector3(0.0, handle_y, 0.0)
+			_write(_extra_mm, i * 8 + 6 + (0 if side < 0.0 else 1), hp, Vector3(0.055, 0.055, 0.24), yaw)
+			_extra_mm.set_instance_color(i * 8 + 6 + (0 if side < 0.0 else 1), Color(0.65, 0.68, 0.70, 1.0))
+		var plate_y: float = maxf(0.40, float(front[1]) + 0.14)
+		_write(_extra_mm, i * 8 + 4, base + forward * (float(front[0]) + 0.045) + Vector3(0.0, plate_y, 0.0),
+			Vector3(0.42, 0.16, 0.04), yaw)
+		_extra_mm.set_instance_color(i * 8 + 4, Color(0.86, 0.88, 0.84, 1.0))
+		_write(_extra_mm, i * 8 + 5, base + forward * (float(rear[0]) - 0.045) + Vector3(0.0, plate_y, 0.0),
+			Vector3(0.42, 0.16, 0.04), yaw)
+		_extra_mm.set_instance_color(i * 8 + 5, Color(0.82, 0.68, 0.28, 1.0))
 
 
 func _update_signals() -> void:

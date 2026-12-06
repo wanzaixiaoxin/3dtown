@@ -164,6 +164,9 @@ func _mat(color: Color, roughness: float, set_name: String = "") -> StandardMate
 		mat.albedo_color = color
 		mat.roughness = roughness
 	mat.metallic = 0.0
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if set_name == "stone":
+		mat.normal_scale = 0.45
 	# 这些是普通 MeshInstance3D（无 instance color），开 vertex_color_use_as_albedo
 	# 只会引入无意义的顶点色相乘，去掉以免路面被乘暗。
 	return mat

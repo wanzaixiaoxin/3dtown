@@ -37,7 +37,7 @@ const STYLE_HIGH: Dictionary = {
 # 合并网格的 surface 顺序（固定顺序便于对照 draw call）
 const SURF_ORDER: Array[String] = [
 	"plaster", "brick", "beige", "granite", "base", "roof", "tile_roof", "trim",
-	"win_low", "win_low_lit", "win_mid", "win_mid_lit", "win_high", "win_high_lit",
+	"win_low", "win_low_lit", "win_mid", "win_mid_lit", "win_high", "win_high_lit", "screen", "amusement_glow",
 ]
 
 var _surf: Dictionary = {}
@@ -45,6 +45,8 @@ var _groups: Dictionary = {}
 var _plan_boxes: Array = []
 var _win_tex: Dictionary = {}
 var _lit_mats: Array[StandardMaterial3D] = []
+var _amusement_glow_mat: StandardMaterial3D
+var _amusement_lights: Array[OmniLight3D] = []
 var _window_quads: int = 0
 
 
@@ -183,6 +185,9 @@ func _generate_one_district(district: Dictionary, index: int) -> void:
 		"park": _build_park(rng, center)
 		"community": _build_community(rng, center)
 		"school": _build_school(rng, center)
+		"hospital": _build_hospital(rng, center)
+		"mall": _build_mall(rng, center)
+		"amusement": _build_amusement(rng, center)
 		"workshop": _build_workshop(rng, center)
 		"villas": _build_villas(rng, center)
 		"police": _build_police(rng, center)
@@ -304,8 +309,183 @@ func _build_school(rng: RandomNumberGenerator, c: Vector3) -> void:
 	_box("low", c.x - 10.0, h * 0.5, c.z - 8.0, 38.0, h, 11.0, Config.COL_WALL)
 	_box("low", c.x + 18.0, h * 0.5, c.z + 4.0, 11.0, h, 30.0, Config.COL_WALL)
 	_box("low", c.x - 12.0, 4.5, c.z + 16.0, 34.0, 9.0, 10.0, Config.COL_GLASS_WARM)
-	_add("green", c.x + 8.0, 0.12, c.z - 18.0, 30.0, 0.24, 18.0, Config.COL_GREEN)
+	_add("green", c.x + 8.0, 0.12, c.z - 18.0, 29.0, 0.24, 17.0, Color(0.18, 0.46, 0.24, 1.0))
+	var track: Geo = _g("trim")
+	track.color = Color(0.72, 0.22, 0.12, 1.0)
+	for i in range(48):
+		var a0: float = TAU * float(i) / 48.0
+		var a1: float = TAU * float(i + 1) / 48.0
+		_rod(track, c + Vector3(8.0 + cos(a0) * 17.0, 0.16, -18.0 + sin(a0) * 11.0),
+			c + Vector3(8.0 + cos(a1) * 17.0, 0.16, -18.0 + sin(a1) * 11.0), 0.16)
+	for side in [-1.0, 1.0]:
+		var gx: float = c.x + 8.0 + float(side) * 12.0
+		_rod(track, Vector3(gx, 0.2, c.z - 21.0), Vector3(gx, 2.3, c.z - 21.0), 0.07)
+		_rod(track, Vector3(gx, 0.2, c.z - 15.0), Vector3(gx, 2.3, c.z - 15.0), 0.07)
+		_rod(track, Vector3(gx, 2.3, c.z - 21.0), Vector3(gx, 2.3, c.z - 15.0), 0.07)
 	_box("low", c.x - 27.0, 6.0, c.z + 19.0, 0.6, 12.0, 0.6, Config.COL_RED)
+	_landmark_label("动漫学校", Vector3(c.x - 8.0, 6.4, c.z + 21.2), Color(0.96, 0.90, 0.62, 1.0))
+
+
+func _build_hospital(_rng: RandomNumberGenerator, c: Vector3) -> void:
+	_box("mid", c.x - 4.0, 14.0, c.z - 6.0, 46.0, 28.0, 18.0, Color(0.86, 0.90, 0.92, 1.0))
+	_box("mid", c.x + 25.0, 9.0, c.z + 6.0, 12.0, 18.0, 20.0, Color(0.78, 0.86, 0.90, 1.0))
+	_box("mid", c.x - 5.0, 3.8, c.z + 7.0, 16.0, 0.5, 8.0, Color(0.72, 0.80, 0.86, 1.0))
+	var cross: Geo = _g("roof")
+	cross.color = Color(0.88, 0.08, 0.10, 1.0)
+	cross.box(Vector3(c.x - 4.0, 17.0, c.z + 3.18), Vector3(2.0, 7.0, 0.30))
+	cross.box(Vector3(c.x - 4.0, 17.0, c.z + 3.20), Vector3(6.0, 2.0, 0.34))
+	_landmark_label("动漫医院", Vector3(c.x - 4.0, 23.0, c.z + 3.45), Color(0.96, 0.22, 0.24, 1.0))
+	for side in [-1.0, 1.0]:
+		var x: float = c.x + float(side) * 11.0
+		_add("street", x, 1.1, c.z + 18.0, 2.2, 1.8, 4.6, Color(0.92, 0.94, 0.95, 1.0))
+		_add("street", x, 1.45, c.z + 20.35, 2.24, 0.36, 0.10, Color(0.86, 0.10, 0.12, 1.0))
+		_add("street", x, 2.1, c.z + 17.2, 1.1, 0.25, 0.8, Color(0.12, 0.45, 0.90, 1.0))
+
+
+func _build_mall(_rng: RandomNumberGenerator, c: Vector3) -> void:
+	_box("mid", c.x, 10.0, c.z - 4.0, 56.0, 20.0, 38.0, Color(0.72, 0.76, 0.84, 1.0))
+	_box("mid", c.x, 4.0, c.z + 17.0, 20.0, 0.45, 7.0, Color(0.24, 0.34, 0.48, 1.0))
+	var accent: Geo = _g("roof")
+	accent.color = Color(0.18, 0.42, 0.72, 1.0)
+	accent.box(Vector3(c.x, 18.2, c.z + 15.15), Vector3(42.0, 2.4, 0.32))
+	for side in [-1.0, 1.0]:
+		_add("street", c.x + float(side) * 8.0, 2.0, c.z + 19.0, 0.45, 4.0, 0.45, Color(0.70, 0.72, 0.74, 1.0))
+	_landmark_label("动漫商场", Vector3(c.x, 20.0, c.z + 15.45), Color(1.0, 0.82, 0.30, 1.0))
+	_add("street", c.x, 0.06, c.z + 25.0, 60.0, 0.12, 12.0, Config.COL_ROAD)
+	for i in range(10):
+		_add("street", c.x - 27.0 + float(i) * 6.0, 0.14, c.z + 25.0, 0.12, 0.02, 10.0, Color(0.90, 0.90, 0.86, 1.0))
+
+
+func _build_amusement(_rng: RandomNumberGenerator, c: Vector3) -> void:
+	_add("green", c.x, 0.10, c.z, 64.0, 0.20, 60.0, Color(0.20, 0.42, 0.24, 1.0))
+	_build_ferris_wheel(c + Vector3(-17.0, 0.0, 5.0))
+	_build_roller_coaster(c + Vector3(14.0, 0.0, 1.0))
+	var entry: Geo = _g("roof")
+	entry.color = Color(0.88, 0.30, 0.46, 1.0)
+	for side in [-1.0, 1.0]:
+		entry.box(Vector3(c.x + float(side) * 7.0, 3.0, c.z + 27.0), Vector3(0.7, 6.0, 0.7))
+	entry.box(Vector3(c.x, 7.1, c.z + 27.0), Vector3(14.2, 2.6, 0.45))
+	var gold: Geo = _g("trim")
+	gold.color = Color(0.98, 0.66, 0.20, 1.0)
+	for y in [5.8, 8.4]:
+		gold.box(Vector3(c.x, float(y), c.z + 27.28), Vector3(14.5, 0.16, 0.16))
+	for side in [-1.0, 1.0]:
+		gold.box(Vector3(c.x + float(side) * 7.15, 7.1, c.z + 27.28), Vector3(0.16, 2.7, 0.16))
+	var glow: Geo = _g("amusement_glow")
+	for i in range(25):
+		var a0: float = PI * float(i) / 24.0
+		var a1: float = PI * float(i + 1) / 24.0
+		var p0: Vector3 = Vector3(c.x + cos(a0) * 7.2, 8.0 + sin(a0) * 2.6, c.z + 27.0)
+		var p1: Vector3 = Vector3(c.x + cos(a1) * 7.2, 8.0 + sin(a1) * 2.6, c.z + 27.0)
+		_rod(gold, p0, p1, 0.12)
+		glow.color = Color(1.0, 0.62, 0.18, 1.0) if i % 2 == 0 else Color(0.24, 0.78, 1.0, 1.0)
+		glow.ellipsoid(p0 + Vector3(0.0, 0.0, 0.24), Vector3(0.18, 0.18, 0.18), 8, 4)
+	for i in range(9):
+		for y in [5.75, 8.45]:
+			glow.color = Color(1.0, 0.80, 0.30, 1.0)
+			glow.ellipsoid(Vector3(c.x - 6.4 + float(i) * 1.6, float(y), c.z + 27.42), Vector3(0.14, 0.14, 0.14), 8, 4)
+	for side in [-1.0, 1.0]:
+		_star(Vector3(c.x + float(side) * 8.6, 8.2, c.z + 27.2), 1.15)
+		glow.color = Color(1.0, 0.48, 0.72, 1.0)
+		glow.ellipsoid(Vector3(c.x + float(side) * 8.8, 4.8, c.z + 27.0), Vector3(0.55, 0.75, 0.55), 10, 6)
+		_rod(gold, Vector3(c.x + float(side) * 8.8, 4.1, c.z + 27.0), Vector3(c.x + float(side) * 8.8, 2.5, c.z + 27.0), 0.025)
+	_star(Vector3(c.x, 11.0, c.z + 27.2), 1.35)
+	var title: Label3D = _landmark_label("梦幻游乐场", Vector3(c.x, 7.35, c.z + 27.55), Color(1.0, 0.82, 0.30, 1.0))
+	title.font_size = 96
+	title.pixel_size = 0.032
+	title.outline_size = 10
+	var subtitle: Label3D = _landmark_label("DREAM PARK", Vector3(c.x, 5.95, c.z + 27.55), Color(0.80, 0.92, 1.0, 1.0))
+	subtitle.font_size = 42
+	subtitle.pixel_size = 0.026
+	for data in [[Vector3(c.x, 8.0, c.z + 25.0), Color(1.0, 0.56, 0.30, 1.0)],
+			[Vector3(c.x - 17.0, 18.0, c.z + 5.0), Color(0.38, 0.64, 1.0, 1.0)]]:
+		var lamp: OmniLight3D = OmniLight3D.new()
+		lamp.position = data[0]
+		lamp.light_color = data[1]
+		lamp.omni_range = 22.0
+		lamp.omni_attenuation = 1.25
+		lamp.shadow_enabled = false
+		add_child(lamp)
+		_amusement_lights.append(lamp)
+
+
+func _star(center: Vector3, radius: float) -> void:
+	var star: Geo = _g("roof")
+	star.color = Color(1.0, 0.74, 0.20, 1.0)
+	for i in range(10):
+		var a0: float = PI * 0.5 + TAU * float(i) / 10.0
+		var a1: float = PI * 0.5 + TAU * float(i + 1) / 10.0
+		var r0: float = radius if i % 2 == 0 else radius * 0.46
+		var r1: float = radius if (i + 1) % 2 == 0 else radius * 0.46
+		star.tri(center, center + Vector3(cos(a0) * r0, sin(a0) * r0, 0.0),
+			center + Vector3(cos(a1) * r1, sin(a1) * r1, 0.0), Vector3.BACK)
+
+
+func _build_ferris_wheel(c: Vector3) -> void:
+	var steel: Geo = _g("trim")
+	steel.color = Color(0.68, 0.76, 0.84, 1.0)
+	var cabins: Geo = _g("roof")
+	var glow: Geo = _g("amusement_glow")
+	var hub: Vector3 = c + Vector3(0.0, 18.0, 0.0)
+	var radius: float = 13.0
+	for depth in [-0.8, 0.8]:
+		for i in range(48):
+			var a0: float = TAU * float(i) / 48.0
+			var a1: float = TAU * float(i + 1) / 48.0
+			_rod(steel, hub + Vector3(cos(a0) * radius, sin(a0) * radius, float(depth)),
+				hub + Vector3(cos(a1) * radius, sin(a1) * radius, float(depth)), 0.11)
+			if i % 2 == 0:
+				glow.color = Color(1.0, 0.52, 0.20, 1.0) if i % 4 == 0 else Color(0.20, 0.76, 1.0, 1.0)
+				glow.ellipsoid(hub + Vector3(cos(a0) * radius, sin(a0) * radius, float(depth) + 0.12),
+					Vector3(0.20, 0.20, 0.20), 8, 4)
+	for i in range(16):
+		var a: float = TAU * float(i) / 16.0
+		var rim: Vector3 = hub + Vector3(cos(a) * radius, sin(a) * radius, 0.0)
+		_rod(steel, hub, rim, 0.075)
+		_rod(steel, rim + Vector3(0.0, 0.0, -0.8), rim + Vector3(0.0, -1.5, 0.0), 0.045)
+		cabins.color = Color(0.92, 0.30, 0.40, 1.0) if i % 2 == 0 else Color(0.22, 0.58, 0.90, 1.0)
+		cabins.box(rim + Vector3(0.0, -2.0, 0.0), Vector3(1.6, 1.5, 1.5))
+		glow.color = Color(1.0, 0.78, 0.30, 1.0)
+		glow.box(rim + Vector3(0.0, -2.80, 0.0), Vector3(1.25, 0.10, 1.10))
+	for side in [-1.0, 1.0]:
+		for depth in [-1.8, 1.8]:
+			_rod(steel, c + Vector3(float(side) * 6.0, 0.2, float(depth)), hub + Vector3(0.0, 0.0, float(depth)), 0.22)
+	steel.rod(hub, Vector3.BACK, 0.55, 2.4, 16)
+	glow.color = Color(1.0, 0.36, 0.68, 1.0)
+	glow.ellipsoid(hub + Vector3(0.0, 0.0, 1.3), Vector3(0.65, 0.65, 0.35), 12, 6)
+
+
+func _coaster_point(c: Vector3, angle: float) -> Vector3:
+	var radius: float = 17.0 + sin(angle * 2.0) * 3.0
+	var height: float = 4.0 + (sin(angle * 3.0) + 1.0) * 2.6 + sin(angle * 2.0) * 1.5
+	return c + Vector3(cos(angle) * radius, height, sin(angle) * radius)
+
+
+func _build_roller_coaster(c: Vector3) -> void:
+	var track: Geo = _g("trim")
+	track.color = Color(0.86, 0.18, 0.12, 1.0)
+	var support: Geo = _g("base")
+	support.color = Color(0.42, 0.46, 0.50, 1.0)
+	var samples: int = 144
+	for i in range(samples):
+		var a0: float = TAU * float(i) / float(samples)
+		var a1: float = TAU * float(i + 1) / float(samples)
+		var p0: Vector3 = _coaster_point(c, a0)
+		var p1: Vector3 = _coaster_point(c, a1)
+		var direction: Vector3 = (p1 - p0).normalized()
+		var side: Vector3 = direction.cross(Vector3.UP).normalized() * 0.68
+		_rod(track, p0 - side, p1 - side, 0.085)
+		_rod(track, p0 + side, p1 + side, 0.085)
+		if i % 3 == 0:
+			_rod(track, p0 - side, p0 + side, 0.065)
+		if i % 8 == 0:
+			_rod(support, Vector3(p0.x, 0.15, p0.z), p0, 0.13)
+	var train: Geo = _g("roof")
+	for i in range(4):
+		var p: Vector3 = _coaster_point(c, 0.65 + float(i) * 0.09)
+		train.color = Color(0.95, 0.72, 0.12, 1.0) if i == 0 else Color(0.82, 0.12, 0.24, 1.0)
+		train.box(p + Vector3(0.0, 0.65, 0.0), Vector3(1.35, 1.0, 1.8))
+
 
 func _build_workshop(rng: RandomNumberGenerator, c: Vector3) -> void:
 	for i in range(3):
@@ -338,13 +518,44 @@ func _build_fire(rng: RandomNumberGenerator, c: Vector3) -> void:
 	for i in range(3):
 		_box("low", c.x - 11.0 + float(i) * 11.0, 2.5, c.z + 14.5, 9.0, 5.0, 0.8, Config.COL_TILE)
 
-func _build_stadium(rng: RandomNumberGenerator, c: Vector3) -> void:
+func _build_stadium(_rng: RandomNumberGenerator, c: Vector3) -> void:
 	_add("green", c.x, 0.12, c.z, 46.0, 0.24, 30.0, Config.COL_GREEN)
 	for side in [-1.0, 1.0]:
 		_box("mid", c.x, 5.0, c.z + side * 17.0, 50.0, 10.0, 6.0, Config.COL_GLASS_WARM)
 		_box("mid", c.x + side * 26.0, 4.0, c.z, 6.0, 8.0, 32.0, Config.COL_GLASS_WARM)
 		for sx in [-1.0, 1.0]:
 			_box("mid", c.x + sx * 24.0, 11.0, c.z + side * 16.0, 1.5, 22.0, 1.5, Config.COL_WALL)
+	var stage: Geo = _g("base")
+	stage.color = Color(0.12, 0.13, 0.16, 1.0)
+	stage.box(Vector3(c.x, 0.65, c.z - 8.0), Vector3(24.0, 1.3, 8.0))
+	var roof: Geo = _g("roof")
+	roof.color = Color(0.10, 0.12, 0.18, 1.0)
+	roof.box(Vector3(c.x, 10.0, c.z - 8.0), Vector3(26.0, 0.5, 10.0))
+	var screen: Geo = _g("screen")
+	screen.color = Color(0.08, 0.42, 0.82, 1.0)
+	screen.box(Vector3(c.x, 5.8, c.z - 12.1), Vector3(18.0, 6.2, 0.25))
+	var rig: Geo = _g("trim")
+	rig.color = Color(0.38, 0.42, 0.48, 1.0)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_rod(rig, Vector3(c.x + float(sx) * 12.0, 1.0, c.z - 8.0 + float(sz) * 4.0),
+				Vector3(c.x + float(sx) * 12.0, 10.0, c.z - 8.0 + float(sz) * 4.0), 0.13)
+		roof.box(Vector3(c.x + float(sx) * 14.0, 3.6, c.z - 8.0), Vector3(2.0, 6.0, 2.0))
+		_rod(rig, Vector3(c.x + float(sx) * 18.0, 0.2, c.z - 1.0), Vector3(c.x + float(sx) * 18.0, 8.0, c.z - 1.0), 0.14)
+		for k in range(3):
+			screen.color = Color(0.86, 0.16, 0.60, 1.0) if k % 2 == 0 else Color(0.12, 0.64, 0.94, 1.0)
+			screen.box(Vector3(c.x + float(sx) * 18.0, 7.0 - float(k) * 1.2, c.z - 1.0), Vector3(0.55, 0.45, 0.55))
+	for i in range(3):
+		_add("street", c.x - 3.0 + float(i) * 3.0, 1.9, c.z - 7.0, 0.5, 1.5, 0.45, Color(0.92, 0.82, 0.68, 1.0))
+	var audience_colors: Array[Color] = [Color(0.90, 0.30, 0.38, 1.0), Color(0.20, 0.48, 0.88, 1.0), Color(0.94, 0.72, 0.20, 1.0)]
+	for row in range(6):
+		for col in range(14):
+			var x: float = c.x - 17.0 + float(col) * 2.6
+			var z: float = c.z + 0.5 + float(row) * 2.0
+			var tint: Color = audience_colors[(row + col) % audience_colors.size()]
+			_add("street", x, 0.72, z, 0.46, 1.0, 0.38, tint)
+			_add("street", x, 1.42, z, 0.38, 0.38, 0.38, Color(0.82, 0.68, 0.54, 1.0))
+	_landmark_label("夏日演唱会", Vector3(c.x, 6.4, c.z - 11.85), Color(1.0, 0.72, 0.92, 1.0))
 
 func _build_factory(rng: RandomNumberGenerator, c: Vector3) -> void:
 	_box("low", c.x - 8.0, 7.0, c.z, 40.0, 14.0, 32.0, Config.COL_GLASS_WARM)
@@ -440,6 +651,27 @@ func _generate_street_fronts() -> void:
 
 func _g(key: String) -> Geo:
 	return _surf[key]
+
+
+func _landmark_label(text: String, pos: Vector3, color: Color = Color.WHITE, yaw: float = 0.0) -> Label3D:
+	var label: Label3D = Label3D.new()
+	label.text = text
+	label.font_size = 72
+	label.pixel_size = 0.035
+	label.outline_size = 8
+	label.modulate = color
+	label.outline_modulate = Color(0.08, 0.10, 0.16, 1.0)
+	label.position = pos
+	label.rotation.y = yaw
+	add_child(label)
+	return label
+
+
+func _rod(g: Geo, a: Vector3, b: Vector3, radius: float = 0.08) -> void:
+	var direction: Vector3 = b - a
+	if direction.length() < 0.001:
+		return
+	g.rod((a + b) * 0.5, direction.normalized(), radius, direction.length(), 8)
 
 
 func _rng_for(x: float, z: float, h: float) -> RandomNumberGenerator:
@@ -857,7 +1089,33 @@ func _material_for(key: String) -> Material:
 		"win_mid_lit": return _window_material("mid", true)
 		"win_high": return _window_material("high", false)
 		"win_high_lit": return _window_material("high", true)
+		"screen": return _screen_material()
+		"amusement_glow": return _amusement_glow_material()
 	return _flat_material(0.8)
+
+
+func _screen_material() -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color.WHITE
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.emission_enabled = true
+	mat.emission = Color(0.45, 0.75, 1.0, 1.0)
+	mat.emission_energy_multiplier = 1.1
+	mat.roughness = 0.32
+	return mat
+
+
+func _amusement_glow_material() -> StandardMaterial3D:
+	_amusement_glow_mat = StandardMaterial3D.new()
+	_amusement_glow_mat.albedo_color = Color.WHITE
+	_amusement_glow_mat.vertex_color_use_as_albedo = true
+	_amusement_glow_mat.vertex_color_is_srgb = true
+	_amusement_glow_mat.emission_enabled = true
+	_amusement_glow_mat.emission = Color.WHITE
+	_amusement_glow_mat.emission_energy_multiplier = 0.15
+	_amusement_glow_mat.roughness = 0.38
+	return _amusement_glow_mat
 
 
 func _apply_night(preset: String) -> void:
@@ -866,6 +1124,11 @@ func _apply_night(preset: String) -> void:
 	var n: float = float(Config.TIME_PRESETS[preset]["night"])
 	for mat in _lit_mats:
 		mat.emission_energy_multiplier = n * 2.6
+	if _amusement_glow_mat != null:
+		_amusement_glow_mat.emission_energy_multiplier = 0.15 + n * 3.2
+	for lamp in _amusement_lights:
+		lamp.light_energy = n * 2.4
+		lamp.visible = n > 0.01
 
 
 # ---------- 网格提交 ----------
