@@ -20,6 +20,7 @@ const FOG_DEPTH_END: float = 250.0
 var _env: Environment
 var _sky_mat: ShaderMaterial
 var _day_panorama: Texture2D
+var _rain_panorama: Texture2D
 var _pool_mat: StandardMaterial3D
 var _lamp_glow_mat: StandardMaterial3D
 var _lamp_sites: Array[Dictionary] = []
@@ -64,6 +65,7 @@ func _setup_environment() -> void:
 	_sky_mat = ShaderMaterial.new()
 	_sky_mat.shader = shader
 	_day_panorama = Assets.hdri("day_clouds")
+	_rain_panorama = Assets.hdri("rain_clouds")
 	_sky_mat.set_shader_parameter("day_panorama", _day_panorama)
 	var sky_res: Sky = Sky.new()
 	sky_res.sky_material = _sky_mat
@@ -413,13 +415,20 @@ func _apply_time(preset: String) -> void:
 	_sky_mat.set_shader_parameter("cloud_amount", float(sp["cloud_amount"]))
 	_sky_mat.set_shader_parameter("star_amount", float(sp["star_amount"]))
 	_sky_mat.set_shader_parameter("cloud_offset", CLOUD_DRIFT * _cloud_elapsed)
-	var photographic: bool = _day_panorama != null and _current_weather == "clear" and preset in ["morning", "noon", "afternoon"]
+	var photographic: bool = ((_current_weather == "clear" and _day_panorama != null and preset in ["morning", "noon", "afternoon"]) or (_current_weather == "rain" and _rain_panorama != null))
 	_sky_mat.set_shader_parameter("photo_amount", 1.0 if photographic else 0.0)
 	var photo_tint: Color = Color.WHITE
-	if preset == "morning":
-		photo_tint = Color(1.0, 0.95, 0.88, 1.0)
-	elif preset == "afternoon":
-		photo_tint = Color(1.0, 0.84, 0.70, 1.0)
+	if _current_weather == "rain":
+		_sky_mat.set_shader_parameter("day_panorama", _rain_panorama)
+		photo_tint = Color(0.72, 0.78, 0.86, 1.0)
+		if preset == "night":
+			photo_tint = Color(0.20, 0.26, 0.38, 1.0)
+	else:
+		_sky_mat.set_shader_parameter("day_panorama", _day_panorama)
+		if preset == "morning":
+			photo_tint = Color(1.0, 0.95, 0.88, 1.0)
+		elif preset == "afternoon":
+			photo_tint = Color(1.0, 0.84, 0.70, 1.0)
 	_sky_mat.set_shader_parameter("photo_tint", photo_tint)
 	var ambient: float = float(p["ambient"])
 	var sun: float = float(p["sun"])
@@ -473,7 +482,7 @@ func _apply_time(preset: String) -> void:
 		lamp.light_energy = night * 2.2
 		lamp.visible = night > 0.01
 
-	stars.visible = night > 0.25
+	stars.visible = night > 0.25 and not rainy
 	rain.visible = rainy
 
 func _apply_weather(mode: String) -> void:

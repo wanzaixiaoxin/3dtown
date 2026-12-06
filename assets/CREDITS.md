@@ -42,3 +42,8 @@
 - 作者：Greg Zaal、Jarod Guest
 - 授权：CC0 1.0 Universal
 - 用途：Godot 版白天真实云层全景。
+
+- `overcast_soil_puresky_4k.hdr`
+- 来源：https://polyhaven.com/a/overcast_soil_puresky
+- 授权：CC0 1.0 Universal
+- 用途：Godot 版雨天真实阴天全景。

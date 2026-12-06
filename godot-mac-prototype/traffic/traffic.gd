@@ -20,7 +20,13 @@ extends Node3D
 @onready var _signal_red: MultiMeshInstance3D = $SignalRed
 @onready var _signal_yellow: MultiMeshInstance3D = $SignalYellow
 @onready var _signal_green: MultiMeshInstance3D = $SignalGreen
+@onready var _plate_nodes: Array[MultiMeshInstance3D] = [$PlateGreen, $PlateBlue, $PlateYellow]
+@onready var _badge_nodes: Array[MultiMeshInstance3D] = [$Badge0, $Badge1, $Badge2, $Badge3]
 
+const PLATE_GREEN: int = 0
+const PLATE_BLUE: int = 1
+const PLATE_YELLOW: int = 2
+const BRAND_NAMES: Array[String] = ["比亚迪", "问界", "东风风神", "特斯拉"]
 const HIDDEN: float = 0.0001
 const MAX_DELTA: float = 0.05
 # 路面顶面高度：道路盒中心 ROAD_SURFACE_Y、厚 0.04 → 顶面 0.04
@@ -142,6 +148,10 @@ var _head_mat: StandardMaterial3D = null
 var _tail_mat: StandardMaterial3D = null
 var _brake_mat: StandardMaterial3D = null
 var _paint_tex: Texture2D = null
+var _plate_mm: Dictionary = {}
+var _brand_mm: Array[MultiMesh] = []
+var _plate_atlases: Dictionary = {}
+var _labels_ready: bool = false
 
 
 func _ready() -> void:
@@ -156,6 +166,7 @@ func _ready() -> void:
 
 	GameState.time_changed.connect(_on_time_changed)
 	_build_vehicles()
+	await _setup_vehicle_labels()
 	_build_signals()
 	_apply_lamp_energy()
 	_render()
@@ -420,10 +431,11 @@ func _wheel_mesh() -> ArrayMesh:
 	return g.commit()
 
 
-func _new_multimesh(mesh: Mesh, count: int, colored: bool = false) -> MultiMesh:
+func _new_multimesh(mesh: Mesh, count: int, colored: bool = false, custom: bool = false) -> MultiMesh:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = colored
+	mm.use_custom_data = custom
 	mm.mesh = mesh
 	mm.instance_count = maxi(count, 1)
 	return mm
@@ -436,6 +448,29 @@ func _box_mesh() -> BoxMesh:
 
 
 # ---------- 车辆构建 ----------
+
+func _plate_type_for(kind: String, index: int) -> int:
+	if kind == "bus":
+		return PLATE_YELLOW
+	return PLATE_GREEN if index % 5 < 3 else PLATE_BLUE
+
+
+func _brand_for(kind: String, index: int) -> int:
+	if kind == "bus" or kind == "truck":
+		return 2
+	if kind == "taxi":
+		return 0
+	if kind == "police":
+		return 3
+	return index % BRAND_NAMES.size()
+
+
+func _plate_color(type: int) -> Color:
+	match type:
+		PLATE_GREEN: return Color(0.08, 0.56, 0.34, 1.0)
+		PLATE_YELLOW: return Color(0.94, 0.72, 0.10, 1.0)
+		_: return Color(0.04, 0.24, 0.66, 1.0)
+
 
 func _lane_offset(road: float, lane: int) -> float:
 	var offsets: Array[float] = Config.lane_offsets(road)
@@ -574,9 +609,119 @@ func _build_vehicles() -> void:
 			"p": _spawn_p(int(plan["slot"]), int(group_count[plan["gkey"]])),
 			"speed": 2.0 + float(i % 4), "target": speed,
 			"size": spec["size"], "paint": paint, "cargo_color": cargo_color,
+			"plate_type": _plate_type_for(kind, i), "brand": _brand_for(kind, i),
+			"plate_local": 0, "brand_local": 0,
 			"turn": null, "rx": 0.0, "rz": 0.0, "ryaw": 0.0, "brake": false,
 		})
 		cursor[shape] += 1
+
+
+func _setup_vehicle_labels() -> void:
+	for type in range(3):
+		_plate_atlases[type] = await _make_plate_atlas(type)
+	var badge_textures: Array[Texture2D] = []
+	for brand in range(BRAND_NAMES.size()):
+		badge_textures.append(await _make_badge_texture(brand))
+	var plate_counts: Array[int] = [0, 0, 0]
+	var brand_counts: Array[int] = [0, 0, 0, 0]
+	for v in _vehicles:
+		var type: int = int(v["plate_type"])
+		var brand: int = int(v["brand"])
+		v["plate_local"] = plate_counts[type]
+		v["brand_local"] = brand_counts[brand]
+		plate_counts[type] += 1
+		brand_counts[brand] += 1
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2.ONE
+	for type in range(3):
+		var mm: MultiMesh = _new_multimesh(quad, plate_counts[type] * 2, false, true)
+		_plate_mm[type] = mm
+		_plate_nodes[type].multimesh = mm
+		_plate_nodes[type].material_override = _plate_atlas_material(_plate_atlases[type])
+	_brand_mm.clear()
+	for brand in range(BRAND_NAMES.size()):
+		var mm: MultiMesh = _new_multimesh(quad, brand_counts[brand])
+		_brand_mm.append(mm)
+		_badge_nodes[brand].multimesh = mm
+		_badge_nodes[brand].material_override = _badge_material(badge_textures[brand])
+	_labels_ready = true
+
+
+func _plate_atlas_material(texture: Texture2D) -> ShaderMaterial:
+	var shader: Shader = Shader.new()
+	shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled;\nuniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;\nvarying vec4 custom_data;\nvoid vertex() { custom_data = INSTANCE_CUSTOM; }\nvoid fragment() { vec2 cell = custom_data.rg; vec2 uv = (UV + cell) * 0.25; vec4 tex = texture(atlas, uv); ALBEDO = tex.rgb; ALPHA = tex.a; }"
+	var material: ShaderMaterial = ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("atlas", texture)
+	return material
+
+
+func _badge_material(texture: Texture2D) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = texture
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
+
+
+func _plate_number(type: int, variant: int) -> String:
+	var prefix: String = "D" if type == PLATE_GREEN else ("B" if type == PLATE_YELLOW else "A")
+	return "鄂S %s%05d" % [prefix, 10001 + type * 20000 + variant * 137]
+
+
+func _make_plate_atlas(type: int) -> Texture2D:
+	var viewport: SubViewport = SubViewport.new()
+	viewport.size = Vector2i(1024, 256)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	for variant in range(16):
+		var label: Label = Label.new()
+		label.text = _plate_number(type, variant)
+		label.position = Vector2(float(variant % 4) * 256.0, float(variant / 4) * 64.0)
+		label.size = Vector2(256.0, 64.0)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", 34)
+		label.add_theme_color_override("font_color", Color.BLACK if type == PLATE_YELLOW else Color.WHITE)
+		label.add_theme_stylebox_override("normal", _label_background(_plate_color(type)))
+		viewport.add_child(label)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var image: Image = viewport.get_texture().get_image()
+	image.generate_mipmaps()
+	var texture: ImageTexture = ImageTexture.create_from_image(image)
+	viewport.queue_free()
+	return texture
+
+
+func _make_badge_texture(brand: int) -> Texture2D:
+	var viewport: SubViewport = SubViewport.new()
+	viewport.size = Vector2i(512, 96)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	var label: Label = Label.new()
+	label.text = BRAND_NAMES[brand]
+	label.size = Vector2(512.0, 96.0)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 52)
+	label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 1.0))
+	label.add_theme_stylebox_override("normal", _label_background(Color(0.06, 0.08, 0.11, 1.0)))
+	viewport.add_child(label)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var image: Image = viewport.get_texture().get_image()
+	image.generate_mipmaps()
+	var texture: ImageTexture = ImageTexture.create_from_image(image)
+	viewport.queue_free()
+	return texture
+
+
+func _label_background(color: Color) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = color
+	return style
 
 
 func _build_signals() -> void:
@@ -634,6 +779,30 @@ func _write(mm: MultiMesh, index: int, pos: Vector3, scale: Vector3, yaw: float)
 	mm.set_instance_transform(index, Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(scale), pos))
 
 
+func _render_vehicle_labels(i: int, v: Dictionary, base: Vector3, forward: Vector3,
+		yaw: float, front: Array, rear: Array, plate_y: float) -> void:
+	var type: int = int(v["plate_type"])
+	var plate_local: int = int(v["plate_local"])
+	var cell: Color = Color(float(i % 4), float((i / 4) % 4), 0.0, 0.0)
+	var front_pos: Vector3 = base + forward * (float(front[0]) + 0.07) + Vector3(0.0, plate_y, 0.0)
+	_write(_plate_mm[type], plate_local * 2, front_pos, Vector3(0.44, 0.16, 1.0), yaw)
+	_plate_mm[type].set_instance_custom_data(plate_local * 2, cell)
+	var rear_pos: Vector3 = base + forward * (float(rear[0]) - 0.07) + Vector3(0.0, plate_y, 0.0)
+	_write(_plate_mm[type], plate_local * 2 + 1, rear_pos, Vector3(0.44, 0.16, 1.0), yaw + PI)
+	_plate_mm[type].set_instance_custom_data(plate_local * 2 + 1, cell)
+	var brand: int = int(v["brand"])
+	var badge_pos: Vector3 = rear_pos + Vector3(0.0, 0.19, 0.0)
+	_write(_brand_mm[brand], int(v["brand_local"]), badge_pos, Vector3(0.60, 0.15, 1.0), yaw + PI)
+
+
+func _hide_vehicle_labels(i: int, v: Dictionary) -> void:
+	var type: int = int(v["plate_type"])
+	var plate_local: int = int(v["plate_local"])
+	_hide(_plate_mm[type], plate_local * 2)
+	_hide(_plate_mm[type], plate_local * 2 + 1)
+	_hide(_brand_mm[int(v["brand"])], int(v["brand_local"]))
+
+
 # 隐藏整车（验收截图用：逐张特写时把其他车移走，避免互相遮挡）
 func _hide_vehicle(i: int) -> void:
 	if i < 0 or i >= _vehicles.size():
@@ -652,6 +821,7 @@ func _hide_vehicle(i: int) -> void:
 	for k in range(3):
 		_hide(_trim_mm, i * 3 + k)
 	_hide(_cargo_mm, i)
+	_hide_vehicle_labels(i, v)
 
 
 func _hide(mm: MultiMesh, index: int) -> void:
@@ -863,6 +1033,7 @@ func _render() -> void:
 			for k in range(3):
 				_hide(_trim_mm, i * 3 + k)
 			_hide(_cargo_mm, i)
+			_hide_vehicle_labels(i, v)
 			continue
 
 		var pose: Vector3
@@ -981,10 +1152,11 @@ func _render() -> void:
 		var plate_y: float = maxf(0.40, float(front[1]) + 0.14)
 		_write(_extra_mm, i * 8 + 4, base + forward * (float(front[0]) + 0.045) + Vector3(0.0, plate_y, 0.0),
 			Vector3(0.42, 0.16, 0.04), yaw)
-		_extra_mm.set_instance_color(i * 8 + 4, Color(0.86, 0.88, 0.84, 1.0))
+		_extra_mm.set_instance_color(i * 8 + 4, _plate_color(int(v["plate_type"])))
 		_write(_extra_mm, i * 8 + 5, base + forward * (float(rear[0]) - 0.045) + Vector3(0.0, plate_y, 0.0),
 			Vector3(0.42, 0.16, 0.04), yaw)
-		_extra_mm.set_instance_color(i * 8 + 5, Color(0.82, 0.68, 0.28, 1.0))
+		_extra_mm.set_instance_color(i * 8 + 5, _plate_color(int(v["plate_type"])))
+		_render_vehicle_labels(i, v, base, forward, yaw, front, rear, plate_y)
 
 
 func _update_signals() -> void:
@@ -1004,6 +1176,8 @@ func _update_signals() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _labels_ready:
+		return
 	var dt: float = minf(delta, MAX_DELTA)
 	_time += dt
 	_night_amount += (_night_target - _night_amount) * minf(1.0, dt * 2.5)

@@ -42,3 +42,17 @@ script = ExtResource("1_traffic")
 [node name="SignalYellow" type="MultiMeshInstance3D" parent="."]
 
 [node name="SignalGreen" type="MultiMeshInstance3D" parent="."]
+
+[node name="PlateGreen" type="MultiMeshInstance3D" parent="."]
+
+[node name="PlateBlue" type="MultiMeshInstance3D" parent="."]
+
+[node name="PlateYellow" type="MultiMeshInstance3D" parent="."]
+
+[node name="Badge0" type="MultiMeshInstance3D" parent="."]
+
+[node name="Badge1" type="MultiMeshInstance3D" parent="."]
+
+[node name="Badge2" type="MultiMeshInstance3D" parent="."]
+
+[node name="Badge3" type="MultiMeshInstance3D" parent="."]

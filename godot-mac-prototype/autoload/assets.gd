@@ -43,6 +43,7 @@ const HDRI_SETS: Dictionary = {
 	"dusk": "qwantani_dusk_2_puresky_1k.hdr",
 	"twilight": "twilight_sunset_1k.hdr",
 	"day_clouds": "kloofendal_48d_partly_cloudy_puresky_4k.hdr",
+	"rain_clouds": "overcast_soil_puresky_4k.hdr",
 }
 
 # GLB 原生规格：探针实测 [高度 m, 网格包围盒中心 y（原点在底部时 cy≈h/2）]
