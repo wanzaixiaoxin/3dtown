@@ -54,6 +54,11 @@ func _setup_environment() -> void:
 	# 导致 sky shader 的蓝天白云/朝霞/晚霞全部看不见。设为 0 让雾只作用于地表几何。
 	_env.fog_sky_affect = 0.0
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.glow_enabled = true
+	_env.glow_intensity = 0.45
+	_env.glow_strength = 1.10
+	_env.glow_bloom = 0.05
+	_env.glow_hdr_threshold = 1.60
 	var shader: Shader = Shader.new()
 	shader.code = _sky_shader_code()
 	_sky_mat = ShaderMaterial.new()

@@ -18,6 +18,9 @@ var _perf_panel: PanelContainer
 var _perf_label: Label
 var _drawer: PanelContainer
 var _status: Label
+var _minimap_panel: PanelContainer
+var _minimap
+var _minimap_title: Label
 var _view_buttons: Dictionary = {}
 var _time_buttons: Dictionary = {}
 var _viewpoint_buttons: Dictionary = {}
@@ -34,6 +37,7 @@ func _ready() -> void:
 	_build_perf()
 	_build_drawer()
 	_build_status()
+	_build_minimap()
 	GameState.time_changed.connect(_on_time_changed)
 	GameState.weather_changed.connect(_on_weather_changed)
 	GameState.view_changed.connect(_on_view_changed)
@@ -222,6 +226,41 @@ func _build_status() -> void:
 	panel.offset_bottom = Config.VIEWPORT_H - 24.0
 	panel.offset_top = panel.offset_bottom - h
 
+func _build_minimap() -> void:
+	_minimap_panel = PanelContainer.new()
+	_minimap_panel.add_theme_stylebox_override("panel", _panel_style())
+	add_child(_minimap_panel)
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_minimap_panel.add_child(vbox)
+	_minimap_title = Label.new()
+	_minimap_title.text = "小镇地图 · Tab 解锁点击"
+	_minimap_title.add_theme_font_size_override("font_size", 16)
+	_minimap_title.add_theme_color_override("font_color", TEXT_COLOR)
+	vbox.add_child(_minimap_title)
+	_minimap = load("res://hud/minimap.gd").new() as Control
+	_minimap.custom_minimum_size = Vector2(250.0, 224.0)
+	_minimap.landmark_selected.connect(_on_map_landmark)
+	vbox.add_child(_minimap)
+	_minimap.set_player(get_parent().get_node("Player") as CharacterBody3D)
+	_minimap_panel.offset_right = Config.VIEWPORT_W - 24.0
+	_minimap_panel.offset_left = _minimap_panel.offset_right - 282.0
+	_minimap_panel.offset_bottom = Config.VIEWPORT_H - 24.0
+	_minimap_panel.offset_top = _minimap_panel.offset_bottom - 290.0
+	_minimap_panel.visible = GameState.view_mode == GameState.ViewMode.FP
+
+
+func _on_map_landmark(id: String) -> void:
+	for item in Config.MAP_LANDMARKS:
+		if str(item["id"]) != id:
+			continue
+		var player: CharacterBody3D = get_parent().get_node("Player") as CharacterBody3D
+		player.teleport_to(item["spawn"], item["look"])
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		_minimap_title.text = "已到达 · " + str(item["name"])
+		_refresh_status()
+		return
+
 # ---------- 按钮回调 ----------
 
 func _on_view_button(mode: int) -> void:
@@ -279,6 +318,8 @@ func _on_weather_changed(_mode: String) -> void:
 	_refresh_status()
 
 func _on_view_changed(_mode: Variant) -> void:
+	if _minimap_panel != null:
+		_minimap_panel.visible = GameState.view_mode == GameState.ViewMode.FP
 	_refresh_buttons()
 	_refresh_status()
 

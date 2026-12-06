@@ -45,7 +45,7 @@ var _groups: Dictionary = {}
 var _plan_boxes: Array = []
 var _win_tex: Dictionary = {}
 var _lit_mats: Array[StandardMaterial3D] = []
-var _amusement_glow_mat: StandardMaterial3D
+var _amusement_glow_mat: ShaderMaterial
 var _amusement_lights: Array[OmniLight3D] = []
 var _window_quads: int = 0
 
@@ -361,69 +361,88 @@ func _build_amusement(_rng: RandomNumberGenerator, c: Vector3) -> void:
 	_build_ferris_wheel(c + Vector3(-17.0, 0.0, 5.0))
 	_build_roller_coaster(c + Vector3(14.0, 0.0, 1.0))
 	var entry: Geo = _g("roof")
-	entry.color = Color(0.88, 0.30, 0.46, 1.0)
+	entry.color = Color(0.86, 0.82, 0.68, 1.0)
 	for side in [-1.0, 1.0]:
-		entry.box(Vector3(c.x + float(side) * 7.0, 3.0, c.z + 27.0), Vector3(0.7, 6.0, 0.7))
-	entry.box(Vector3(c.x, 7.1, c.z + 27.0), Vector3(14.2, 2.6, 0.45))
+		entry.box(Vector3(c.x + float(side) * 7.0, 3.0, c.z + 27.0), Vector3(0.65, 6.0, 0.65))
+	entry.color = Color(0.035, 0.18, 0.19, 1.0)
+	entry.box(Vector3(c.x, 7.0, c.z + 27.0), Vector3(14.0, 2.8, 0.38))
 	var gold: Geo = _g("trim")
-	gold.color = Color(0.98, 0.66, 0.20, 1.0)
-	for y in [5.8, 8.4]:
-		gold.box(Vector3(c.x, float(y), c.z + 27.28), Vector3(14.5, 0.16, 0.16))
+	gold.color = Color(0.92, 0.68, 0.34, 1.0)
+	for y in [5.55, 8.45]:
+		gold.box(Vector3(c.x, float(y), c.z + 27.24), Vector3(14.3, 0.13, 0.13))
 	for side in [-1.0, 1.0]:
-		gold.box(Vector3(c.x + float(side) * 7.15, 7.1, c.z + 27.28), Vector3(0.16, 2.7, 0.16))
+		gold.box(Vector3(c.x + float(side) * 7.1, 7.0, c.z + 27.24), Vector3(0.13, 2.9, 0.13))
 	var glow: Geo = _g("amusement_glow")
-	for i in range(25):
-		var a0: float = PI * float(i) / 24.0
-		var a1: float = PI * float(i + 1) / 24.0
-		var p0: Vector3 = Vector3(c.x + cos(a0) * 7.2, 8.0 + sin(a0) * 2.6, c.z + 27.0)
-		var p1: Vector3 = Vector3(c.x + cos(a1) * 7.2, 8.0 + sin(a1) * 2.6, c.z + 27.0)
-		_rod(gold, p0, p1, 0.12)
-		glow.color = Color(1.0, 0.62, 0.18, 1.0) if i % 2 == 0 else Color(0.24, 0.78, 1.0, 1.0)
-		glow.ellipsoid(p0 + Vector3(0.0, 0.0, 0.24), Vector3(0.18, 0.18, 0.18), 8, 4)
-	for i in range(9):
-		for y in [5.75, 8.45]:
-			glow.color = Color(1.0, 0.80, 0.30, 1.0)
-			glow.ellipsoid(Vector3(c.x - 6.4 + float(i) * 1.6, float(y), c.z + 27.42), Vector3(0.14, 0.14, 0.14), 8, 4)
+	var tube_colors: Array[Color] = [Color(1.0, 0.38, 0.22, 1.0), Color(1.0, 0.76, 0.34, 1.0), Color(0.26, 0.88, 0.64, 1.0)]
+	for layer in range(3):
+		glow.color = tube_colors[layer]
+		for i in range(28):
+			var a0: float = PI * float(i) / 28.0
+			var a1: float = PI * float(i + 1) / 28.0
+			var p0: Vector3 = Vector3(c.x + cos(a0) * (7.3 + float(layer) * 0.24),
+				8.35 + sin(a0) * (2.0 + float(layer) * 0.26), c.z + 27.12)
+			var p1: Vector3 = Vector3(c.x + cos(a1) * (7.3 + float(layer) * 0.24),
+				8.35 + sin(a1) * (2.0 + float(layer) * 0.26), c.z + 27.12)
+			_rod(glow, p0, p1, 0.055)
+	for y in [5.6, 8.4]:
+		glow.color = Color(1.0, 0.62, 0.30, 1.0)
+		_rod(glow, Vector3(c.x - 6.9, float(y), c.z + 27.32), Vector3(c.x + 6.9, float(y), c.z + 27.32), 0.045)
+	_sunburst(Vector3(c.x, 10.9, c.z + 27.15), 0.85)
 	for side in [-1.0, 1.0]:
-		_star(Vector3(c.x + float(side) * 8.6, 8.2, c.z + 27.2), 1.15)
-		glow.color = Color(1.0, 0.48, 0.72, 1.0)
-		glow.ellipsoid(Vector3(c.x + float(side) * 8.8, 4.8, c.z + 27.0), Vector3(0.55, 0.75, 0.55), 10, 6)
-		_rod(gold, Vector3(c.x + float(side) * 8.8, 4.1, c.z + 27.0), Vector3(c.x + float(side) * 8.8, 2.5, c.z + 27.0), 0.025)
-	_star(Vector3(c.x, 11.0, c.z + 27.2), 1.35)
-	var title: Label3D = _landmark_label("梦幻游乐场", Vector3(c.x, 7.35, c.z + 27.55), Color(1.0, 0.82, 0.30, 1.0))
+		glow.color = tube_colors[0] if side < 0.0 else tube_colors[2]
+		glow.ellipsoid(Vector3(c.x + float(side) * 7.8, 7.4, c.z + 27.2), Vector3(0.20, 0.20, 0.20), 10, 6)
+		for zp in [12.0, 20.0, 28.0]:
+			_rod(gold, Vector3(c.x + float(side) * 5.5, 0.1, c.z + float(zp)),
+				Vector3(c.x + float(side) * 5.5, 3.4, c.z + float(zp)), 0.045)
+		var previous: Vector3 = Vector3.ZERO
+		for j in range(12):
+			var t: float = float(j) / 11.0
+			var point: Vector3 = Vector3(c.x + float(side) * 5.5, 3.4 - sin(t * PI) * 0.55, c.z + 12.0 + t * 16.0)
+			if j > 0:
+				_rod(gold, previous, point, 0.015)
+			glow.color = Color(1.0, 0.76, 0.40, 1.0)
+			glow.ellipsoid(point, Vector3(0.12, 0.16, 0.12), 8, 4)
+			previous = point
+	var title: Label3D = _landmark_label("梦幻游乐场", Vector3(c.x, 7.45, c.z + 27.5), Color(2.8, 1.65, 0.65, 1.0))
 	title.font_size = 96
-	title.pixel_size = 0.032
-	title.outline_size = 10
-	var subtitle: Label3D = _landmark_label("DREAM PARK", Vector3(c.x, 5.95, c.z + 27.55), Color(0.80, 0.92, 1.0, 1.0))
+	title.pixel_size = 0.031
+	title.outline_size = 0
+	var subtitle: Label3D = _landmark_label("DREAM PARK", Vector3(c.x, 5.85, c.z + 27.5), Color(0.45, 1.6, 1.2, 1.0))
 	subtitle.font_size = 42
-	subtitle.pixel_size = 0.026
-	for data in [[Vector3(c.x, 8.0, c.z + 25.0), Color(1.0, 0.56, 0.30, 1.0)],
-			[Vector3(c.x - 17.0, 18.0, c.z + 5.0), Color(0.38, 0.64, 1.0, 1.0)]]:
+	subtitle.pixel_size = 0.023
+	subtitle.outline_size = 0
+	for data in [[Vector3(c.x - 5.0, 4.0, c.z + 24.0), Color(1.0, 0.68, 0.38, 1.0), 17.0],
+			[Vector3(c.x + 5.0, 4.0, c.z + 24.0), Color(1.0, 0.68, 0.38, 1.0), 17.0],
+			[Vector3(c.x - 17.0, 18.0, c.z + 5.0), Color(0.48, 0.82, 0.72, 1.0), 26.0],
+			[Vector3(c.x, 2.5, c.z + 18.0), Color(1.0, 0.74, 0.46, 1.0), 18.0]]:
 		var lamp: OmniLight3D = OmniLight3D.new()
 		lamp.position = data[0]
 		lamp.light_color = data[1]
-		lamp.omni_range = 22.0
+		lamp.omni_range = float(data[2])
 		lamp.omni_attenuation = 1.25
 		lamp.shadow_enabled = false
 		add_child(lamp)
 		_amusement_lights.append(lamp)
 
 
-func _star(center: Vector3, radius: float) -> void:
-	var star: Geo = _g("roof")
-	star.color = Color(1.0, 0.74, 0.20, 1.0)
-	for i in range(10):
-		var a0: float = PI * 0.5 + TAU * float(i) / 10.0
-		var a1: float = PI * 0.5 + TAU * float(i + 1) / 10.0
-		var r0: float = radius if i % 2 == 0 else radius * 0.46
-		var r1: float = radius if (i + 1) % 2 == 0 else radius * 0.46
-		star.tri(center, center + Vector3(cos(a0) * r0, sin(a0) * r0, 0.0),
-			center + Vector3(cos(a1) * r1, sin(a1) * r1, 0.0), Vector3.BACK)
+func _sunburst(center: Vector3, radius: float) -> void:
+	var glow: Geo = _g("amusement_glow")
+	glow.color = Color(1.0, 0.72, 0.26, 1.0)
+	for i in range(24):
+		var a0: float = TAU * float(i) / 24.0
+		var a1: float = TAU * float(i + 1) / 24.0
+		_rod(glow, center + Vector3(cos(a0) * radius * 0.55, sin(a0) * radius * 0.55, 0.0),
+			center + Vector3(cos(a1) * radius * 0.55, sin(a1) * radius * 0.55, 0.0), 0.05)
+	for i in range(12):
+		var a: float = TAU * float(i) / 12.0
+		_rod(glow, center + Vector3(cos(a) * radius * 0.75, sin(a) * radius * 0.75, 0.0),
+			center + Vector3(cos(a) * radius, sin(a) * radius, 0.0), 0.045)
+	glow.ellipsoid(center, Vector3(0.28, 0.28, 0.18), 12, 6)
 
 
 func _build_ferris_wheel(c: Vector3) -> void:
 	var steel: Geo = _g("trim")
-	steel.color = Color(0.68, 0.76, 0.84, 1.0)
+	steel.color = Color(0.70, 0.78, 0.75, 1.0)
 	var cabins: Geo = _g("roof")
 	var glow: Geo = _g("amusement_glow")
 	var hub: Vector3 = c + Vector3(0.0, 18.0, 0.0)
@@ -434,16 +453,17 @@ func _build_ferris_wheel(c: Vector3) -> void:
 			var a1: float = TAU * float(i + 1) / 48.0
 			_rod(steel, hub + Vector3(cos(a0) * radius, sin(a0) * radius, float(depth)),
 				hub + Vector3(cos(a1) * radius, sin(a1) * radius, float(depth)), 0.11)
-			if i % 2 == 0:
-				glow.color = Color(1.0, 0.52, 0.20, 1.0) if i % 4 == 0 else Color(0.20, 0.76, 1.0, 1.0)
-				glow.ellipsoid(hub + Vector3(cos(a0) * radius, sin(a0) * radius, float(depth) + 0.12),
-					Vector3(0.20, 0.20, 0.20), 8, 4)
+			var palette: Array[Color] = [Color(1.0, 0.48, 0.28, 1.0), Color(1.0, 0.78, 0.38, 1.0), Color(0.28, 0.86, 0.66, 1.0)]
+			glow.color = palette[(i / 8) % palette.size()]
+			_rod(glow,
+				hub + Vector3(cos(a0) * radius, sin(a0) * radius, float(depth) + 0.12),
+				hub + Vector3(cos(a1) * radius, sin(a1) * radius, float(depth) + 0.12), 0.055)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
 		var rim: Vector3 = hub + Vector3(cos(a) * radius, sin(a) * radius, 0.0)
 		_rod(steel, hub, rim, 0.075)
 		_rod(steel, rim + Vector3(0.0, 0.0, -0.8), rim + Vector3(0.0, -1.5, 0.0), 0.045)
-		cabins.color = Color(0.92, 0.30, 0.40, 1.0) if i % 2 == 0 else Color(0.22, 0.58, 0.90, 1.0)
+		cabins.color = Color(0.86, 0.42, 0.38, 1.0) if i % 2 == 0 else Color(0.30, 0.68, 0.62, 1.0)
 		cabins.box(rim + Vector3(0.0, -2.0, 0.0), Vector3(1.6, 1.5, 1.5))
 		glow.color = Color(1.0, 0.78, 0.30, 1.0)
 		glow.box(rim + Vector3(0.0, -2.80, 0.0), Vector3(1.25, 0.10, 1.10))
@@ -1106,15 +1126,12 @@ func _screen_material() -> StandardMaterial3D:
 	return mat
 
 
-func _amusement_glow_material() -> StandardMaterial3D:
-	_amusement_glow_mat = StandardMaterial3D.new()
-	_amusement_glow_mat.albedo_color = Color.WHITE
-	_amusement_glow_mat.vertex_color_use_as_albedo = true
-	_amusement_glow_mat.vertex_color_is_srgb = true
-	_amusement_glow_mat.emission_enabled = true
-	_amusement_glow_mat.emission = Color.WHITE
-	_amusement_glow_mat.emission_energy_multiplier = 0.15
-	_amusement_glow_mat.roughness = 0.38
+func _amusement_glow_material() -> ShaderMaterial:
+	_amusement_glow_mat = ShaderMaterial.new()
+	var shader: Shader = Shader.new()
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nuniform float night_energy = 0.08;\nvarying vec4 tube_color;\nvoid vertex() { tube_color = COLOR; }\nvoid fragment() { ALBEDO = tube_color.rgb; EMISSION = tube_color.rgb * night_energy; }"
+	_amusement_glow_mat.shader = shader
+	_amusement_glow_mat.set_shader_parameter("night_energy", 0.08)
 	return _amusement_glow_mat
 
 
@@ -1123,11 +1140,11 @@ func _apply_night(preset: String) -> void:
 		return
 	var n: float = float(Config.TIME_PRESETS[preset]["night"])
 	for mat in _lit_mats:
-		mat.emission_energy_multiplier = n * 2.6
+		mat.emission_energy_multiplier = n * 1.2
 	if _amusement_glow_mat != null:
-		_amusement_glow_mat.emission_energy_multiplier = 0.15 + n * 3.2
+		_amusement_glow_mat.set_shader_parameter("night_energy", 0.08 + n * 4.8)
 	for lamp in _amusement_lights:
-		lamp.light_energy = n * 2.4
+		lamp.light_energy = n * 3.2
 		lamp.visible = n > 0.01
 
 

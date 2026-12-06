@@ -404,6 +404,17 @@ const NPC_BIRD_COUNT: int = 4
 const NPC_SPEED: float = 1.25
 const NPC_NIGHT_SPEED_SCALE: float = 0.6
 
+# ---------- 小地图 ----------
+const MAP_LANDMARKS: Array = [
+	{"id":"street", "name":"商业街", "short":"街", "pos":Vector2(0.0, -55.0), "spawn":Vector3(0.0, 1.0, -70.0), "look":Vector3(0.0, 3.0, -52.0), "color":Color(1.0, 0.72, 0.30, 1.0)},
+	{"id":"school", "name":"动漫学校", "short":"校", "pos":Vector2(-150.0, -150.0), "spawn":Vector3(-150.0, 1.0, -115.0), "look":Vector3(-150.0, 5.0, -150.0), "color":Color(0.96, 0.82, 0.36, 1.0)},
+	{"id":"hospital", "name":"动漫医院", "short":"医", "pos":Vector2(50.0, -150.0), "spawn":Vector3(50.0, 1.0, -115.0), "look":Vector3(50.0, 10.0, -150.0), "color":Color(1.0, 0.40, 0.42, 1.0)},
+	{"id":"mall", "name":"动漫商场", "short":"商", "pos":Vector2(150.0, 150.0), "spawn":Vector3(150.0, 1.0, 190.0), "look":Vector3(150.0, 8.0, 150.0), "color":Color(0.36, 0.78, 1.0, 1.0)},
+	{"id":"amusement", "name":"梦幻游乐场", "short":"玩", "pos":Vector2(-150.0, 150.0), "spawn":Vector3(-150.0, 1.0, 188.0), "look":Vector3(-150.0, 10.0, 150.0), "color":Color(0.52, 0.94, 0.68, 1.0)},
+	{"id":"concert", "name":"夏日演唱会", "short":"演", "pos":Vector2(-50.0, 150.0), "spawn":Vector3(-50.0, 1.0, 184.0), "look":Vector3(-50.0, 5.0, 147.0), "color":Color(0.94, 0.52, 0.90, 1.0)},
+	{"id":"pond", "name":"湖畔", "short":"水", "pos":Vector2(-16.0, 16.0), "spawn":Vector3(-2.0, 1.0, 36.0), "look":Vector3(-16.0, 1.0, 16.0), "color":Color(0.30, 0.72, 0.96, 1.0)},
+]
+
 # ---------- 固定机位 ----------
 # Godot 相机朝向：position -> target；参数对齐 town.config.json viewpoints
 const VIEWPOINTS: Dictionary = {

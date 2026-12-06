@@ -56,9 +56,28 @@ func _on_builder_toggled(enabled: bool) -> void:
 	if enabled:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
+
+func teleport_to(target_pos: Vector3, look_target: Vector3) -> void:
+	global_position = target_pos
+	velocity = Vector3.ZERO
+	var eye: Vector3 = global_position + Vector3(0.0, EYE_HEIGHT * 0.5, 0.0)
+	var direction: Vector3 = (look_target - eye).normalized()
+	_yaw = atan2(-direction.x, -direction.z)
+	_pitch = clampf(asin(direction.y), -1.45, 1.45)
+	camera.rotation = Vector3(_pitch, _yaw, 0.0)
+	camera.current = true
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _enabled:
 		return
+	if event is InputEventKey:
+		var key: InputEventKey = event as InputEventKey
+		if key.keycode == KEY_TAB and key.pressed and not key.echo:
+			var mode: int = Input.MOUSE_MODE_VISIBLE if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+			Input.set_mouse_mode(mode)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		_yaw -= mm.relative.x * MOUSE_SENS
