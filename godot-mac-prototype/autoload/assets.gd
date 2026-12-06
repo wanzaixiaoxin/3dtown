@@ -42,6 +42,7 @@ const HDRI_SETS: Dictionary = {
 	"courtyard_night": "courtyard_night_1k.hdr",
 	"dusk": "qwantani_dusk_2_puresky_1k.hdr",
 	"twilight": "twilight_sunset_1k.hdr",
+	"day_clouds": "kloofendal_48d_partly_cloudy_puresky_4k.hdr",
 }
 
 # GLB 原生规格：探针实测 [高度 m, 网格包围盒中心 y（原点在底部时 cy≈h/2）]
@@ -351,9 +352,10 @@ func _is_white_shell(mi: MeshInstance3D) -> bool:
 	return absf(c.r - 0.9063) < 0.02 and absf(c.g - 0.9063) < 0.02 and absf(c.b - 0.9063) < 0.02
 
 # 给白模烘焙顶点色：法线朝上→黛瓦；局部最低 14%→石基；其余→粉墙。
+# 深色玻璃窗与木框直接并入同一 surface，不增加 draw call。
 # 按源 mesh id 缓存（同模型复用），墙色统一——避免每栋一个 mesh 破坏合批。
-func _bake_house_mesh(src: Mesh) -> Mesh:
-	var key: String = "house_%d" % src.get_instance_id()
+func _bake_house_mesh(src: Mesh, wall_color: Color) -> Mesh:
+	var key: String = "house_%d_%s" % [src.get_instance_id(), str(wall_color)]
 	if _enhanced_cache.has(key):
 		return _enhanced_cache[key] as Mesh
 	var arr: Array = src.surface_get_arrays(0).duplicate(true)
@@ -372,13 +374,14 @@ func _bake_house_mesh(src: Mesh) -> Mesh:
 	cols.resize(vs.size())
 	for k in range(vs.size()):
 		var ny: float = ns[k].y
-		var c: Color = HOUSE_WALL_COLOR
+		var c: Color = HOUSE_WALL_COLOR.lerp(wall_color, 0.22)
 		if ny > 0.62:
 			c = HOUSE_ROOF_COLOR
 		elif vs[k].y < base_h:
 			c = HOUSE_BASE_COLOR
 		cols[k] = c
 	arr[Mesh.ARRAY_COLOR] = cols
+	_append_white_shell_windows(arr, src.get_aabb())
 	var out: ArrayMesh = ArrayMesh.new()
 	out.add_surface_from_arrays(src.surface_get_primitive_type(0), arr)
 	var m: Material = src.surface_get_material(0)
@@ -386,6 +389,101 @@ func _bake_house_mesh(src: Mesh) -> Mesh:
 		out.surface_set_material(0, m)
 	_enhanced_cache[key] = out
 	return out
+
+
+func _append_white_shell_windows(arr: Array, bounds: AABB) -> void:
+	var g: Geo = Geo.new()
+	var source_vertices: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var center: Vector3 = bounds.position + bounds.size * 0.5
+	var rows: Array[float] = [0.48]
+	if bounds.size.y > 1.65:
+		rows = [0.34, 0.67]
+	for face in range(4):
+		var n: Vector3 = Vector3.RIGHT
+		var u: Vector3 = Vector3.BACK
+		var extent: float = bounds.size.z
+		if face == 1:
+			n = Vector3.LEFT
+		elif face == 2:
+			n = Vector3.BACK
+			u = Vector3.RIGHT
+			extent = bounds.size.x
+		elif face == 3:
+			n = Vector3.FORWARD
+			u = Vector3.RIGHT
+			extent = bounds.size.x
+		var bays: int = clampi(int(floor(extent / 0.36)), 2, 5)
+		var usable: float = maxf(0.1, extent - 0.28)
+		var step: float = usable / float(bays)
+		var ww: float = minf(0.22, step * 0.62)
+		for row in rows:
+			var cy: float = bounds.position.y + bounds.size.y * float(row)
+			var wh: float = bounds.size.y * (0.14 if rows.size() > 1 else 0.20)
+			var plane: float = -1e9 if face == 0 or face == 2 else 1e9
+			for v in source_vertices:
+				if absf(v.y - cy) > wh * 0.65:
+					continue
+				var coordinate: float = v.x if face < 2 else v.z
+				plane = maxf(plane, coordinate) if face == 0 or face == 2 else minf(plane, coordinate)
+			if absf(plane) > 1e8:
+				plane = center.x if face < 2 else center.z
+			for b in range(bays):
+				var uc: float = -usable * 0.5 + (float(b) + 0.5) * step
+				var at: Vector3 = center + u * uc
+				at.y = cy
+				if face == 0:
+					at.x = plane + 0.012
+				elif face == 1:
+					at.x = plane - 0.012
+				elif face == 2:
+					at.z = plane + 0.012
+				else:
+					at.z = plane - 0.012
+				g.color = Color(0.035, 0.075, 0.095, 1.0)
+				g.quad(at - u * ww * 0.5 - Vector3.UP * wh * 0.5,
+					at + u * ww * 0.5 - Vector3.UP * wh * 0.5,
+					at + u * ww * 0.5 + Vector3.UP * wh * 0.5,
+					at - u * ww * 0.5 + Vector3.UP * wh * 0.5, n)
+				g.color = Color(0.12, 0.075, 0.035, 1.0)
+				var t: float = 0.018
+				for side in [-1.0, 1.0]:
+					var vc: Vector3 = at + u * float(side) * ww * 0.5 + n * 0.004
+					g.quad(vc - u * t * 0.5 - Vector3.UP * (wh * 0.5 + t),
+						vc + u * t * 0.5 - Vector3.UP * (wh * 0.5 + t),
+						vc + u * t * 0.5 + Vector3.UP * (wh * 0.5 + t),
+						vc - u * t * 0.5 + Vector3.UP * (wh * 0.5 + t), n)
+					var hc: Vector3 = at + Vector3.UP * float(side) * wh * 0.5 + n * 0.004
+					g.quad(hc - u * (ww * 0.5 + t) - Vector3.UP * t * 0.5,
+						hc + u * (ww * 0.5 + t) - Vector3.UP * t * 0.5,
+						hc + u * (ww * 0.5 + t) + Vector3.UP * t * 0.5,
+						hc - u * (ww * 0.5 + t) + Vector3.UP * t * 0.5, n)
+
+	var base_count: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var vertices: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var tangents: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+	var indices: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	vertices.append_array(g.verts)
+	normals.append_array(g.normals)
+	colors.append_array(g.colors)
+	uvs.append_array(g.uvs)
+	for n in g.normals:
+		var tangent: Vector3 = n.cross(Vector3.UP)
+		if tangent.length() < 0.001:
+			tangent = Vector3.RIGHT
+		tangent = tangent.normalized()
+		tangents.append_array([tangent.x, tangent.y, tangent.z, 1.0])
+	for index in g.inds:
+		indices.append(index + base_count)
+	arr[Mesh.ARRAY_VERTEX] = vertices
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_COLOR] = colors
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_TANGENT] = tangents
+	arr[Mesh.ARRAY_INDEX] = indices
+
 
 func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
 		set_name: String, tex_set: String, wall_col: Color) -> void:
@@ -395,7 +493,7 @@ func _enhance_walk(node: Node, normal_tex: Texture2D, rough_tex: Texture2D,
 		if mesh != null:
 			# 单 surface 灰白模（qhouse/shop）：顶点色分区粉墙黛瓦，不叠 albedo 贴图。
 			if tex_set == "plaster" and _is_white_shell(mi):
-				var baked: Mesh = _bake_house_mesh(mesh)
+				var baked: Mesh = _bake_house_mesh(mesh, wall_col)
 				if baked != mesh:
 					mi.mesh = baked
 					# 材质只建一次并全局复用，保证 41 栋白模可合批（DC 不膨胀）。

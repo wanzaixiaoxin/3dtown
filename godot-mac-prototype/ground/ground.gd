@@ -279,7 +279,7 @@ func _road_markings(white: Geo, yellow: Geo, line: float, width: float, vertical
 				g0 - Config.ZEBRA_OFFSET)
 			_zebra(white, line, width, vertical, y, g1 + Config.ZEBRA_OFFSET,
 				g1 + Config.ZEBRA_OFFSET + Config.ZEBRA_LEN)
-			if Config.is_traffic_road(line) and Config.is_traffic_road(cross):
+			if Config.is_traffic_road(line) and (Config.is_traffic_road(cross) or absf(cross) < 0.01):
 				var stop_u0: float = g0 - Config.STOP_LINE_OFFSET - Config.STOP_LINE_W
 				_mark(white, line, vertical, y, stop_u0, stop_u0 + Config.STOP_LINE_W,
 					0.0, right_sign * (width * 0.5 - 0.5))

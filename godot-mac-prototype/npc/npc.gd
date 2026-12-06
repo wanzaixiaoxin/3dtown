@@ -360,6 +360,7 @@ func _add_human(role: String, index: int, speed: float) -> Dictionary:
 		"path": [],
 		"path_i": 0,
 		"stuck": 0.0,
+		"last_pos": Vector2.ZERO,
 		"visits": 0,
 		"shop": -1,
 		"bench": -1,
@@ -568,28 +569,32 @@ func _advance(h: Dictionary, dt: float) -> bool:
 	var dir: Vector2 = to / dist
 	var next_pos: Vector2 = pos + dir * step
 	if not bool(h["ghost"]) and not _actor_free(next_pos):
+		next_pos = pos
+		var best_dist: float = dist
 		var candidates: Array[Vector2] = [
 			pos + Vector2(dir.x * step, 0.0),
 			pos + Vector2(0.0, dir.y * step),
 			pos + Vector2(-dir.y, dir.x) * step,
 			pos + Vector2(dir.y, -dir.x) * step,
 		]
-		var found: bool = false
 		for c in candidates:
-			if _actor_free(c):
+			var remaining: float = c.distance_to(target)
+			if remaining < best_dist and _actor_free(c):
 				next_pos = c
-				found = true
-				break
-		if not found:
-			h["stuck"] = float(h["stuck"]) + dt
-			if float(h["stuck"]) > 1.2:
-				h["path_i"] = i + 1
-				h["stuck"] = 0.0
-			return int(h["path_i"]) >= path.size()
+				best_dist = remaining
+	var progress: float = dist - next_pos.distance_to(target)
 	h["pos"] = next_pos
-	h["target_yaw"] = atan2(dir.x, dir.y)
-	h["moving"] = true
-	h["stuck"] = 0.0
+	if progress > step * 0.15:
+		h["stuck"] = maxf(0.0, float(h["stuck"]) - dt * 2.0)
+	else:
+		h["stuck"] = float(h["stuck"]) + dt
+	if float(h["stuck"]) > 0.9:
+		h["path_i"] = i + 1
+		h["stuck"] = 0.0
+		return int(h["path_i"]) >= path.size()
+	if next_pos.distance_to(pos) > 0.0001:
+		var actual_dir: Vector2 = (next_pos - pos).normalized()
+		h["target_yaw"] = atan2(actual_dir.x, actual_dir.y)
 	return false
 
 
@@ -988,8 +993,14 @@ func _sync_critter(c: Dictionary, info: Dictionary) -> void:
 
 func _sync_all() -> void:
 	for i in range(_humans.size()):
+		var h: Dictionary = _humans[i]
+		var pos: Vector2 = h["pos"]
+		var previous: Vector2 = h.get("last_pos", pos) as Vector2
+		var locomotion: bool = str(h["state"]) in ["walk", "stroll", "to_shop", "to_bench", "to_chat", "leave", "arrange"]
+		h["moving"] = locomotion and not bool(h["anchored"]) and pos.distance_to(previous) > 0.0005
+		h["last_pos"] = pos
 		if _human_nodes.has(i):
-			_sync_human(_humans[i], _human_nodes[i])
+			_sync_human(h, _human_nodes[i])
 	for idx in range(_critters.size()):
 		if _critter_nodes.has(idx):
 			_sync_critter(_critters[idx], _critter_nodes[idx])

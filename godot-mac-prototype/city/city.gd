@@ -36,7 +36,7 @@ const STYLE_HIGH: Dictionary = {
 
 # 合并网格的 surface 顺序（固定顺序便于对照 draw call）
 const SURF_ORDER: Array[String] = [
-	"plaster", "brick", "beige", "granite", "base", "roof", "trim",
+	"plaster", "brick", "beige", "granite", "base", "roof", "tile_roof", "trim",
 	"win_low", "win_low_lit", "win_mid", "win_mid_lit", "win_high", "win_high_lit",
 ]
 
@@ -494,7 +494,10 @@ func _box(tier: String, x: float, cy: float, z: float, w: float, h: float, d: fl
 	var base_y: float = center_y - height * 0.5
 	var rng: RandomNumberGenerator = _rng_for(x, z, height)
 	if ancient:
-		_plain_wall("plaster", x, z, w, d, height, base_y, tint)
+		if height >= 4.0 and w >= 4.0 and d >= 4.0:
+			_ancient_building(x, z, w, d, height, base_y, tint, rng)
+		else:
+			_plain_wall("plaster", x, z, w, d, height, base_y, tint)
 		return
 	if height >= 5.0 and w >= 5.0 and d >= 5.0:
 		if (group == "high" or group == "landmark") and height >= 40.0:
@@ -510,6 +513,55 @@ func _plain_wall(key: String, x: float, z: float, w: float, d: float, h: float,
 	var g: Geo = _g(key)
 	g.color = tint
 	g.box(Vector3(x, base_y + h * 0.5, z), Vector3(w, h, d))
+
+
+func _ancient_building(x: float, z: float, w: float, d: float, h: float,
+		base_y: float, tint: Color, rng: RandomNumberGenerator) -> void:
+	var wall: Geo = _g("plaster")
+	wall.color = tint
+	wall.box(Vector3(x, base_y + h * 0.5, z), Vector3(w, h, d))
+	var base: Geo = _g("base")
+	base.color = Color(0.48, 0.46, 0.42, 1.0)
+	base.box(Vector3(x, base_y + 0.28, z), Vector3(w + 0.16, 0.56, d + 0.16))
+	var trim: Geo = _g("trim")
+	trim.color = Color(0.24, 0.16, 0.10, 1.0)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			trim.box(Vector3(x + float(sx) * (w * 0.5 - 0.08), base_y + h * 0.5,
+				z + float(sz) * (d * 0.5 - 0.08)), Vector3(0.18, h, 0.18))
+	var floor_count: int = maxi(1, int(round(h / 3.4)))
+	for floor_i in range(1, floor_count + 1):
+		var beam_y: float = base_y + minf(h - 0.18, float(floor_i) * h / float(floor_count))
+		trim.box(Vector3(x, beam_y, z + d * 0.5 + 0.035), Vector3(w + 0.12, 0.16, 0.12))
+		trim.box(Vector3(x, beam_y, z - d * 0.5 - 0.035), Vector3(w + 0.12, 0.16, 0.12))
+		trim.box(Vector3(x + w * 0.5 + 0.035, beam_y, z), Vector3(0.12, 0.16, d + 0.12))
+		trim.box(Vector3(x - w * 0.5 - 0.035, beam_y, z), Vector3(0.12, 0.16, d + 0.12))
+
+	var eave: float = base_y + h + 0.10
+	var rise: float = clampf(minf(w, d) * 0.20, 0.9, 1.8)
+	var overhang: float = 0.42
+	var hw: float = w * 0.5 + overhang
+	var hd: float = d * 0.5 + overhang
+	var roof: Geo = _g("tile_roof")
+	roof.color = Color(0.42, 0.46, 0.50, 1.0)
+	roof.quad(Vector3(x - hw, eave, z - hd), Vector3(x, eave + rise, z - hd),
+		Vector3(x, eave + rise, z + hd), Vector3(x - hw, eave, z + hd),
+		Vector3(-rise, hw, 0.0).normalized())
+	roof.quad(Vector3(x, eave + rise, z - hd), Vector3(x + hw, eave, z - hd),
+		Vector3(x + hw, eave, z + hd), Vector3(x, eave + rise, z + hd),
+		Vector3(rise, hw, 0.0).normalized())
+	wall.color = tint.darkened(0.04)
+	wall.tri(Vector3(x - w * 0.5, eave, z + d * 0.5), Vector3(x + w * 0.5, eave, z + d * 0.5),
+		Vector3(x, eave + rise - 0.08, z + d * 0.5), Vector3.BACK)
+	wall.tri(Vector3(x + w * 0.5, eave, z - d * 0.5), Vector3(x - w * 0.5, eave, z - d * 0.5),
+		Vector3(x, eave + rise - 0.08, z - d * 0.5), Vector3.FORWARD)
+
+	_facade_windows(x, z, w, d, h, base_y, STYLE_LOW, rng)
+	trim.color = Color(0.18, 0.12, 0.08, 1.0)
+	trim.box(Vector3(x, base_y + 1.15, z + d * 0.5 + 0.065), Vector3(minf(1.5, w * 0.24), 2.3, 0.10))
+	trim.color = Color(0.62, 0.48, 0.25, 1.0)
+	trim.box(Vector3(x + minf(0.48, w * 0.08), base_y + 1.12, z + d * 0.5 + 0.125),
+		Vector3(0.07, 0.07, 0.04))
 
 
 # 一栋完整楼：主体 + 石材基座 + 女儿墙压顶 + 屋顶设备 + 四立面窗
@@ -679,9 +731,9 @@ func _ancient_color(x: float, z: float) -> Color:
 	rng.seed = Config.CITY_SEED + int(x * 7.0) * 313 + int(z * 7.0) * 71
 	match rng.randi() % 4:
 		0: return Config.COL_WALL
-		1: return Config.COL_WOOD
-		2: return Config.COL_RED.lerp(Config.COL_WALL, 0.65)
-		_: return Config.COL_TILE
+		1: return Color(0.86, 0.82, 0.72, 1.0)
+		2: return Config.COL_WALL.lerp(Config.COL_RED, 0.08)
+		_: return Color(0.78, 0.76, 0.69, 1.0)
 
 func _plan_color(kind: String, tier: String) -> Color:
 	if kind == "parking":
@@ -704,8 +756,8 @@ func _plan_color(kind: String, tier: String) -> Color:
 func _window_textures(style: String) -> Array:
 	if _win_tex.has(style):
 		return _win_tex[style]
-	var frame: Color = Color(0.86, 0.84, 0.80, 1.0)
-	var glass: Color = Color(0.16, 0.20, 0.24, 1.0)
+	var frame: Color = Color(0.24, 0.16, 0.10, 1.0)
+	var glass: Color = Color(0.075, 0.14, 0.18, 1.0)
 	var vdiv: int = 2
 	var hdiv: int = 2
 	match style:
@@ -797,6 +849,7 @@ func _material_for(key: String) -> Material:
 		"granite": return _wall_material("plaster", 0.30)
 		"base": return _wall_material("granite_tile", 0.40)
 		"roof": return _flat_material(0.9)
+		"tile_roof": return _wall_material("grey_roof", 0.48)
 		"trim": return _flat_material(0.6)
 		"win_low": return _window_material("low", false)
 		"win_low_lit": return _window_material("low", true)

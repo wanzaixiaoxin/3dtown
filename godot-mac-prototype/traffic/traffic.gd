@@ -28,6 +28,7 @@ const ROAD_TOP: float = 0.04
 # 信号灯灯头中心高度 / 三色灯间距（放大到远景也能辨认的尺寸）
 const SIGNAL_HEAD_Y: float = 3.45
 const SIGNAL_LAMP_GAP: float = 0.42
+const SIGNAL_LINES: Array[float] = [-200.0, -100.0, 0.0, 100.0, 200.0]
 
 # 6 种车体形状；出租车复用轿车、警车复用 SUV
 const SHAPES: Array[String] = ["sedan", "hatch", "suv", "van", "bus", "truck"]
@@ -560,8 +561,8 @@ func _build_vehicles() -> void:
 func _build_signals() -> void:
 	_signals = []
 	var zs: float = Config.STOP_LINE_OFFSET
-	for v in _roads:
-		for h in _roads:
+	for v in SIGNAL_LINES:
+		for h in SIGNAL_LINES:
 			var wv: float = Config.road_width(v)
 			var wh: float = Config.road_width(h)
 			# 四个进口方向各立一盏，灯头朝向迎面来车（立在停止线右侧）
@@ -643,7 +644,7 @@ func _hide(mm: MultiMesh, index: int) -> void:
 func _next_intersection(v: Dictionary) -> Dictionary:
 	var best: float = 1.0e9
 	var cross: float = 0.0
-	for line in _roads:
+	for line in SIGNAL_LINES:
 		var d: float = (float(line) - float(v["p"])) * float(v["dir"])
 		if d > 0.5 and d < best:
 			best = d
@@ -781,8 +782,8 @@ func _update_vehicles(dt: float) -> void:
 		v["speed"] = float(v["speed"]) + (target - float(v["speed"])) * minf(1.0, dt * 3.0)
 		v["p"] = float(v["p"]) + float(v["speed"]) * float(v["dir"]) * dt
 
-		# 绿灯驶入路口框后按概率转弯
-		if dist <= box_half and state == 0 and rng.randf() < Config.TRAFFIC_TURN_PROB:
+		# 步行街与中心广场只直行通过，不允许车辆转入。
+		if dist <= box_half and state == 0 and Config.is_traffic_road(cross) and rng.randf() < Config.TRAFFIC_TURN_PROB:
 			_begin_turn(v, cross, rng)
 
 		# 出城折返，保持路上车辆总数恒定

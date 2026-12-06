@@ -34,3 +34,11 @@
 本项目未直接下载，但作为同类 CC0 素材的备选来源记录于此。
 
 若需替换/扩展素材，可从上述 CC0 来源自由获取。
+
+## Poly Haven 天空素材（CC0）
+
+- `kloofendal_48d_partly_cloudy_puresky_4k.hdr`
+- 来源：https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+- 作者：Greg Zaal、Jarod Guest
+- 授权：CC0 1.0 Universal
+- 用途：Godot 版白天真实云层全景。

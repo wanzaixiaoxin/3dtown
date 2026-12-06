@@ -86,7 +86,7 @@ const LANE_WIDTH: float = 3.5
 # 车道中心到道路中线的距离（按车道序号，从内到外）
 const LANE_OFFSETS_MAIN: Array[float] = [1.75, 5.25]
 const LANE_OFFSETS_MINOR: Array[float] = [1.75]
-const MARK_Y: float = 0.045
+const MARK_Y: float = 0.058
 const DASH_LEN: float = 2.0
 const DASH_GAP: float = 4.0
 const LINE_W: float = 0.15
@@ -322,8 +322,9 @@ const SKY_PRESETS: Dictionary = {
 }
 
 # ---------- 天气 ----------
-const WEATHER_SUN_SCALE: float = 0.55
-const WEATHER_EXPOSURE_SCALE: float = 0.88
+const WEATHER_SUN_SCALE: float = 0.32
+const WEATHER_AMBIENT_SCALE: float = 0.52
+const WEATHER_EXPOSURE_SCALE: float = 0.82
 const WEATHER_FOG_NEAR_SCALE: float = 0.45
 const WEATHER_FOG_FAR_SCALE: float = 0.55
 
